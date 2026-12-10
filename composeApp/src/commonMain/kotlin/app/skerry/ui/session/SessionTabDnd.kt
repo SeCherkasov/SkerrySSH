@@ -8,8 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 
 /**
  * Insertion index for the dragged tab among the other tabs (X centers in list order) at pointer
@@ -101,7 +101,15 @@ class TabDragState {
 
 /** Records a tab chip's bounds in window coordinates; the drag gesture reads them on release. */
 fun Modifier.tabBoundsAnchor(state: TabDragState, tabId: String): Modifier =
-    onGloballyPositioned { state.setBounds(tabId, it.boundsInWindow()) }
+    onGloballyPositioned { coordinates ->
+        // boundsInWindow clips tabs outside the scroll viewport to Rect.Zero, shifting their
+        // insertion centers to the window's origin. The drag still needs their actual positions.
+        val topLeft = coordinates.positionInWindow()
+        state.setBounds(
+            tabId,
+            Rect(topLeft.x, topLeft.y, topLeft.x + coordinates.size.width, topLeft.y + coordinates.size.height),
+        )
+    }
 
 /**
  * Makes a tab chip draggable. [ids] is read lazily (fresh order at gesture time); [onDrop] gets
