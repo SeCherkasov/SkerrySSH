@@ -42,6 +42,7 @@ import app.skerry.shared.ssh.isRdp
 import app.skerry.shared.ssh.isVnc
 import app.skerry.ui.host.HostSection
 import app.skerry.ui.host.connectionTypesIn
+import app.skerry.ui.host.AgentForwardingSection
 import app.skerry.ui.host.NewConnectionFormState
 import app.skerry.ui.secure.SecureScreen
 import app.skerry.ui.generated.resources.Res
@@ -275,6 +276,10 @@ fun MobileNewConnectionSheet(state: MobileDesignState) {
                 }
                 // Keep-alive cadence (desktop parity); 0 = off. SSH-only: Mosh heartbeats on its own.
                 if (form.connectionType == ConnectionType.SSH) {
+                    if (!form.typesSshOnJumpHost) {
+                        AgentForwardingSection(form, credentials?.credentials.orEmpty())
+                        Spacer(Modifier.height(14.dp))
+                    }
                     MobileFormField(stringResource(Res.string.conn_field_keep_alive)) { MobileKeepAlivePicker(form) }
                     Spacer(Modifier.height(14.dp))
                 }

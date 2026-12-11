@@ -29,6 +29,7 @@ import app.skerry.ui.terminal.SudoPasswordOffer
 fun Host.toTarget(jump: SshJump? = null): SshTarget =
     SshTarget(
         host = address, port = port, username = username, connectionType = connectionType,
+        agentHostId = id.takeIf { agentForwarding && connectionType == ConnectionType.SSH && !reachedThroughJumpShell },
         jump = jump, keepAliveSeconds = keepAliveSeconds,
         jumpShell = reachedThroughJumpShell && jump != null,
         // Container profiles: what to exec into once the host's SSH leg is up (ignored by every

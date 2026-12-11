@@ -306,6 +306,7 @@ fun MobileDesignApp(
                     // Runs on EVERY lock, including the two automatic ones that bypass the lock
                     // action — Android had no teardown at all before (only onVaultReset did).
                     onBeforeLock = {
+                        deps.agentPrompts?.cancelPending()
                         deps.securityKeyPrompts?.cancelPending()
                         tearDownForLock(
                             deps.tunnels, liveSessions, deps.sync, deps.snippets, deps.runbookRunner, keyboardInteractive, hostTrust,
@@ -328,6 +329,7 @@ fun MobileDesignApp(
                     offerSyncForm = deps.sync?.let { s -> { onDone -> SyncOnboardingScreen(s, onDone) } },
                     offerBiometricForm = { inFlight, onEnable, onSkip -> MobileBiometricOfferScreen(inFlight, onEnable, onSkip) },
                 ) { onLock -> MobileChrome(state, onLock, liveSessions, deps.credentials, onVaultUnlocked, ai, updates)
+                    deps.agentPrompts?.let { app.skerry.ui.connection.AgentSignatureDialog(it) }
                     deps.securityKeyPrompts?.let { app.skerry.ui.securitykey.SecurityKeyPromptHost(it) }
                 }
             } else {

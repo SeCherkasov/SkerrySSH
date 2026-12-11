@@ -57,6 +57,7 @@ class SshjTransport(
     private val securityKeys: SecurityKeyService? = null,
     private val securityKeyPrompt: SecurityKeyPrompter? = null,
     private val securityKeysEnabled: () -> Boolean = { false },
+    private val agentFactory: ((SshTarget) -> SshAgent?)? = null,
     private val keyboardInteractiveResponder: KeyboardInteractiveResponder? = null,
 ) : SshTransport {
 
@@ -134,6 +135,7 @@ class SshjTransport(
             // Non-null for a container profile: the interactive channel runs that command on the
             // PTY instead of the login shell (see [SshTarget.shellCommand]).
             shellCommand = target.shellCommand,
+            agent = target.agentHostId?.let { agentFactory?.invoke(target) },
         )
     }
 
@@ -302,7 +304,7 @@ class SshjTransport(
  * sshj's loadKeys, refused up front for a key whose bcrypt cost is over the cap or can't be read:
  * sshj would run it uninterruptibly, so cancelling the connect would leave the thread spinning.
  */
-private fun SSHClient.loadBoundedKeys(privateKeyPem: String, passphrase: String?): KeyProvider {
+internal fun SSHClient.loadBoundedKeys(privateKeyPem: String, passphrase: String?): KeyProvider {
     if (!kdfCostAcceptable(privateKeyPem)) {
         throw SshAuthenticationException("Private key asks for more than $MAX_KDF_ROUNDS bcrypt rounds")
     }

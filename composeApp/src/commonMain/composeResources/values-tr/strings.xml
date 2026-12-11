@@ -95,4 +95,16 @@
     <string name="trust_cert_valid_until">Geçerlilik sonu</string>
     <string name="trust_cert_not_verified">Sistem bu sertifikayı doğrulayamadı — eksik zincir ya da tanımadığı bir yetkili. Uzak Masaüstü için olağan; parmak izine göre karar verin.</string>
     <string name="trust_cert_name_mismatch">Sertifika, bağlanılan sunucudan farklı bir sunucu adı içeriyor.</string>
+
+    <!-- Per-host SSH agent permissions. -->
+    <string name="agent_forwarding">SSH aracısı yönlendirme</string>
+    <string name="agent_forwarding_warning">Ele geçirilmiş bir sunucu, oturum açıkken seçili anahtarlarla başka sunucularda kimlik doğrulayabilir. Özel anahtarlar bu cihazda kalır.</string>
+    <string name="agent_confirm_signatures">Her imzayı onayla</string>
+    <string name="agent_keys_allowlist">İzin verilen anahtarlar (seçim yoksa hiçbir anahtar paylaşılmaz)</string>
+    <string name="agent_keys_empty">Kasada özel anahtar yok.</string>
+    <string name="agent_signature_title">SSH aracısı imzasına izin verilsin mi?</string>
+    <string name="agent_signature_body">Bu sunucu yerel bir anahtarla kimlik doğrulama istiyor. Uzak hedef doğrulanamıyor.</string>
+    <string name="agent_allow_once">Bir kez izin ver</string>
+    <string name="agent_allow_session">Bu oturum için izin ver</string>
+    <string name="agent_deny">Reddet</string>
 </resources>

@@ -104,4 +104,16 @@
     <string name="trust_cert_valid_until">Valid until</string>
     <string name="trust_cert_not_verified">The system could not verify this certificate — an incomplete chain or an authority it does not know. Normal for Remote Desktop; judge it by the fingerprint.</string>
     <string name="trust_cert_name_mismatch">The certificate names a host other than the one dialled.</string>
+
+    <!-- Per-host SSH agent permissions. -->
+    <string name="agent_forwarding">Agent forwarding</string>
+    <string name="agent_forwarding_warning">A compromised host can use selected keys to authenticate elsewhere while this session is open. Private keys stay on this device.</string>
+    <string name="agent_confirm_signatures">Confirm each signature</string>
+    <string name="agent_keys_allowlist">Allowed keys (none selected means no keys are shared)</string>
+    <string name="agent_keys_empty">No private keys in the vault.</string>
+    <string name="agent_signature_title">Allow SSH agent signature?</string>
+    <string name="agent_signature_body">This host requests authentication with a local key. The remote destination cannot be verified.</string>
+    <string name="agent_allow_once">Allow once</string>
+    <string name="agent_allow_session">Allow for this session</string>
+    <string name="agent_deny">Deny</string>
 </resources>

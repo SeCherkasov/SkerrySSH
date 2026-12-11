@@ -324,4 +324,5 @@
     <string name="settings_experimental_jump_shell_desc">Форма подключения предлагает заходить на хост командой ssh в приглашении прыжкового хоста — для бастионов, где доступен только shell. Один вход на прыжковый хост обслуживает все такие вкладки. Когда выключено, такие профили на этом устройстве не подключаются.</string>
     <string name="settings_experimental_trusted_device">Доверенное устройство</string>
     <string name="settings_experimental_trusted_device_desc">Добавляет в «Безопасность» разблокировку хранилища через системную связку ключей. Выключение сбрасывает доверие.</string>
+    <string name="settings_event_agent_signature">Подпись ключом через SSH-агент</string>
 </resources>

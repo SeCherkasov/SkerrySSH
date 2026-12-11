@@ -40,6 +40,9 @@ data class HostDraft(
     val jumpHostId: String? = null,
     /** Reach the host by typing `ssh` on the jump host (see [Host.jumpViaShell]). */
     val jumpViaShell: Boolean = false,
+    val agentForwarding: Boolean = false,
+    val agentKeyIds: List<String> = emptyList(),
+    val confirmAgentSignatures: Boolean = true,
     val keepAliveSeconds: Int = 30,
     val notes: String? = null,
     /** Container/pod to exec into; only set for [ConnectionType.CONTAINER] profiles. */
@@ -114,6 +117,9 @@ class HostManagerController(
                 connectionType = draft.connectionType,
                 jumpHostId = draft.jumpHostId,
                 jumpViaShell = draft.jumpViaShell,
+                agentForwarding = draft.agentForwarding,
+                agentKeyIds = draft.agentKeyIds,
+                confirmAgentSignatures = draft.confirmAgentSignatures,
                 keepAliveSeconds = draft.keepAliveSeconds,
                 notes = draft.notes,
                 container = draft.container,

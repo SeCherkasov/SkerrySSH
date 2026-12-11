@@ -79,6 +79,7 @@ import app.skerry.ui.generated.resources.settings_event_key_exported
 import app.skerry.ui.generated.resources.settings_event_line
 import app.skerry.ui.generated.resources.settings_event_lock_incomplete
 import app.skerry.ui.generated.resources.settings_event_password_changed
+import app.skerry.ui.generated.resources.settings_event_agent_signature
 import app.skerry.ui.generated.resources.settings_event_sync_rejected
 import app.skerry.ui.generated.resources.settings_event_trusted_device_disabled
 import app.skerry.ui.generated.resources.settings_event_trusted_device_enabled
@@ -362,6 +363,7 @@ private fun SecurityEventType.eventLabel(): String = stringResource(
         SecurityEventType.DevicePaired -> Res.string.settings_event_device_paired
         SecurityEventType.KeyExported -> Res.string.settings_event_key_exported
         SecurityEventType.LockIncomplete -> Res.string.settings_event_lock_incomplete
+        SecurityEventType.AgentSignature -> Res.string.settings_event_agent_signature
         SecurityEventType.SyncRecordsRejected -> Res.string.settings_event_sync_rejected
     },
 )

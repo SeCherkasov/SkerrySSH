@@ -249,6 +249,7 @@ private fun buildDesktopGraph(dir: Path, prefs: FilePrefs): DesktopGraph {
     // Keyboard-interactive challenges (2FA codes) travel from the transport to a dialog through this
     // controller; it is shared by every transport that authenticates, so a code asked for while
     // dialing a tunnel or probing a container prompts the same way a session does.
+    val agentPrompts = app.skerry.ui.connection.AgentSignaturePromptController()
     val keyboardInteractive = KeyboardInteractivePromptController()
     val securityKeyPrompts = app.skerry.ui.securitykey.SecurityKeyPromptController()
     val securityKeys = app.skerry.shared.securitykey.DesktopSecurityKeyService()
@@ -275,6 +276,7 @@ private fun buildDesktopGraph(dir: Path, prefs: FilePrefs): DesktopGraph {
             ),
         ) { Instant.now().epochSecond },
         keyFiles = keyFileResolver,
+        agentFactory = app.skerry.shared.ssh.vaultAgentFactory(vault, securityLog, agentPrompts::confirm),
         keyboardInteractiveResponder = keyboardInteractive.responder,
         securityKeys = securityKeys,
         securityKeyPrompt = securityKeyPrompts,
@@ -558,7 +560,7 @@ private fun buildDesktopGraph(dir: Path, prefs: FilePrefs): DesktopGraph {
     // A share started or ended somewhere in the team: re-read the directory rather than wait for
     // the user to reopen the screen.
     teams.onSharesChanged = { sharedSessions.refresh() }
-    val deps = AppDependencies(transport = transport, jumpHosts = jumpHosts, hosts = hosts, vault = vault, credentials = credentials, knownHosts = knownHosts, trustedCas = trustedCas, keyGenerator = keyGenerator, securityKeyService = securityKeys, securityKeyPrompts = securityKeyPrompts, certificateInspector = certificateInspector, secretFiles = secretFiles, biometrics = biometrics, tunnels = tunnels, snippets = snippets, runbooks = runbooks, runbookRunner = runbookRunner, runbookHistory = runbookHistory, sync = sync, teams = teams, sessionShare = sessionShare, sharedSessions = sharedSessions, localAi = localAi, audioOutputs = app.skerry.shared.audio.JavaSoundOutputs())
+    val deps = AppDependencies(transport = transport, jumpHosts = jumpHosts, hosts = hosts, vault = vault, credentials = credentials, knownHosts = knownHosts, trustedCas = trustedCas, keyGenerator = keyGenerator, securityKeyService = securityKeys, agentPrompts = agentPrompts, securityKeyPrompts = securityKeyPrompts, certificateInspector = certificateInspector, secretFiles = secretFiles, biometrics = biometrics, tunnels = tunnels, snippets = snippets, runbooks = runbooks, runbookRunner = runbookRunner, runbookHistory = runbookHistory, sync = sync, teams = teams, sessionShare = sessionShare, sharedSessions = sharedSessions, localAi = localAi, audioOutputs = app.skerry.shared.audio.JavaSoundOutputs())
     return DesktopGraph(
         deps = deps,
         keyboardInteractive = keyboardInteractive,
@@ -661,6 +663,7 @@ fun main(args: Array<String>) {
                 app.skerry.ui.desktop.DesktopDesignApp(
                     keyboardInteractive = graph.keyboardInteractive,
                     securityKeyService = graph.deps.securityKeyService,
+                    agentPrompts = graph.deps.agentPrompts,
                     securityKeyPrompts = graph.deps.securityKeyPrompts,
                     hostTrust = graph.hostTrust,
                     sessionShare = graph.deps.sessionShare,

@@ -324,4 +324,5 @@
     <string name="settings_experimental_jump_shell_desc">The connection form offers to reach a host by typing ssh at its jump host's prompt — for bastions that allow only a shell. One login to the jump host serves every such tab. When off, such profiles do not connect on this device.</string>
     <string name="settings_experimental_trusted_device">Trusted device</string>
     <string name="settings_experimental_trusted_device_desc">Adds vault unlock through the system keyring to Security. Turning this off drops the trust.</string>
+    <string name="settings_event_agent_signature">Forwarded SSH key signature</string>
 </resources>

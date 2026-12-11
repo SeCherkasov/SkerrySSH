@@ -563,6 +563,7 @@ class MainActivity : FragmentActivity() {
         // TOFU verifier/known-hosts; Telnet/Serial are stateless (serial unsupported on Android).
         // Keyboard-interactive challenges (2FA codes) reach the UI through this controller; shared by
         // every transport that authenticates, so a tunnel or container probe prompts like a session.
+        val agentPrompts = app.skerry.ui.connection.AgentSignaturePromptController()
         val keyboardInteractive = KeyboardInteractivePromptController().also { this.keyboardInteractive = it }
         securityKeysEnabled.set(FLAG_SECURITY_KEYS.read(dir))
         val securityKeyPrompts = app.skerry.ui.securitykey.SecurityKeyPromptController()
@@ -595,6 +596,7 @@ class MainActivity : FragmentActivity() {
                 ),
             ) { Instant.now().epochSecond },
             keyFiles = keyFileResolver,
+            agentFactory = app.skerry.shared.ssh.vaultAgentFactory(vault, securityLog, agentPrompts::confirm),
             keyboardInteractiveResponder = keyboardInteractive.responder,
             securityKeys = securityKeys,
             securityKeyPrompt = securityKeyPrompts,
@@ -867,7 +869,7 @@ class MainActivity : FragmentActivity() {
             // SSH key inspector/generator (BouncyCastle, shared JVM source set): fingerprints/generation in the Vault tab.
             keyGenerator = BouncyCastleSshKeyGenerator(),
             securityKeyService = securityKeys,
-            securityKeyPrompts = securityKeyPrompts,
+            agentPrompts = agentPrompts, securityKeyPrompts = securityKeyPrompts,
             // SSH certificate inspector (sshj): Vault → Certificates parses *-cert.pub.
             certificateInspector = certificateInspector,
             secretFiles = secretFiles,

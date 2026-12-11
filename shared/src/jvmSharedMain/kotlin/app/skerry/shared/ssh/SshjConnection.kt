@@ -35,7 +35,15 @@ internal class SshjConnection(
     private val upstream: List<SSHClient> = emptyList(),
     private val shellCommand: List<String>? = null,
     private val disconnectTimeoutMillis: Long = DISCONNECT_TIMEOUT_MILLIS,
+    agent: SshAgent? = null,
 ) : SshConnection {
+
+    private val agentForwarding = agent?.let { SshjAgentForwarding(client.connection, it) }
+
+    private fun startSession(): Session = if (agentForwarding == null) client.startSession() else
+        AgentSessionChannel(client.connection).apply {
+            try { open(); requestAgent() } catch (e: Exception) { runCatching { close() }; throw e }
+        }
 
     override val isConnected: Boolean
         get() = client.isConnected && client.isAuthenticated
@@ -52,7 +60,7 @@ internal class SshjConnection(
             // measureRoundTrip), without conflating a timeout with external cancellation; reads under
             // runInterruptible are actually interruptible.
             val result = withTimeoutOrNull(EXEC_TIMEOUT_SECONDS * 1000L) {
-                client.startSession().use { session ->
+                startSession().use { session ->
                     val cmd = session.exec(command)
                     // Output is capped: an untrusted/hung server must not be able to exhaust client
                     // memory with a verbose stream. Both streams share the channel window and are
@@ -102,7 +110,7 @@ internal class SshjConnection(
     override suspend fun openShell(size: PtySize, term: String): ShellChannel =
         withContext(Dispatchers.IO) {
             try {
-                openShellChannel(client.startSession(), size, term, shellCommand)
+                openShellChannel(startSession(), size, term, shellCommand)
             } catch (e: IOException) {
                 throw SshConnectionException("Failed to open shell channel", e)
             }
@@ -150,6 +158,7 @@ internal class SshjConnection(
         // NonCancellable: a caller cancelled mid-teardown must not leave the jump hops connected;
         // every step is bounded, so this cannot outlive the caller by more than those bounds.
         withContext(Dispatchers.IO + NonCancellable) {
+            agentForwarding?.close()
             shutDown(client)
             // ProxyJump hops die with the session: closing the target client only closes its
             // direct-tcpip channel — each hop's own transport must be shut down too. Reverse
