@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -18,11 +19,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -32,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
@@ -105,45 +115,94 @@ private fun TitleBarRow(state: DesktopDesignState, onLock: (() -> Unit)?, window
             // The localized label for a new blank tab is resolved here (composable side): stringResource
             // isn't available in SessionsController, so the label is passed into openBlank.
             val newTabTitle = stringResource(Res.string.shtail_new_tab)
-            if (sessions != null) {
-                // Tab drag-reorder state: dragging chips to swap places.
-                val tabDrag = remember { TabDragState() }
-                // rememberUpdatedState: pointerInput is only recreated by the tabId key, so the ids()
-                // lambda must read the fresh list via .value, otherwise onDragEnd would use a stale
-                // order (same as done for host drag).
-                val tabIds = rememberUpdatedState(sessions.tabs.map { it.id })
-                sessions.tabs.forEachIndexed { index, s ->
-                    // Insert line before the chip the dragged tab is currently hovering over.
-                    if (tabDrag.insertLineIndex == index) TabInsertLine()
-                    // On a split tab the chip shows the focused pane: the name changes as focus
-                    // moves between panes.
-                    val focused = s.focusedPane
-                    // A production session paints its chip sunset (strip/border/tint) — the tab row
-                    // is where a wrong-window mistake starts, so the marker sits there too.
-                    val prodTab = isProdHostId(focused.hostId)
-                    SessionTabChip(
-                        name = focused.tabTitle(state.settings.showTerminalTitleOnTabs),
-                        // A recording tab has no connection: its dot and accent are sunset, so it
-                        // never reads as a live (or dead) session.
-                        dot = if (s.isPlayer) Skerry.colors.sunset else sessionDotColor(focused.status),
-                        accent = if (s.isPlayer || prodTab) Skerry.colors.sunset else Skerry.colors.cyan,
-                        split = s.isSplit,
-                        active = s.id == sessions.activeId,
-                        // Chips of both sections share one row: selecting one swaps the work area
-                        // (workAreaSection) and leaves the rail on whatever catalog is open.
-                        onClick = { sessions.activate(s.id) },
-                        onClose = { tabDrag.tabClosed(s.id); sessions.close(s.id) },
-                        dragging = tabDrag.draggingTabId == s.id,
-                        modifier = Modifier
-                            .tabBoundsAnchor(tabDrag, s.id)
-                            .draggableTab(tabDrag, s.id, ids = { tabIds.value }) { from, to -> sessions.moveTab(from, to) },
-                    )
-                }
-                // Insert line at the very end of the row (moving a tab to the tail).
-                if (tabDrag.insertLineIndex == sessions.tabs.size) TabInsertLine()
-            } else {
-                state.tabs.forEachIndexed { i, tab ->
-                    SessionTabChip(tab.name, tab.dot.tint(), active = i == state.activeTab, onClick = { state.setTab(i) }, onClose = { state.closeTab(i) })
+            val tabScroll = rememberScrollState()
+            var tabViewportWidth by remember { mutableIntStateOf(0) }
+            Row(
+                Modifier.weight(1f, fill = false).fillMaxHeight()
+                    .onSizeChanged { tabViewportWidth = it.width }
+                    .horizontalScroll(tabScroll),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (sessions != null) {
+                    // Tab drag-reorder state: dragging chips to swap places.
+                    val tabDrag = remember { TabDragState() }
+                    // Labels can change after connection (OSC title, profile edit). Watch the
+                    // labels by tab id so their growth can reveal a displaced active chip, while
+                    // a drag reorder alone does not pull the viewport away from the pointer.
+                    val tabLabels by remember(sessions, state) {
+                        derivedStateOf {
+                            sessions.tabs.associate { tab ->
+                                tab.id to tab.focusedPane.tabTitle(state.settings.showTerminalTitleOnTabs)
+                            }
+                        }
+                    }
+                    // rememberUpdatedState: pointerInput is only recreated by the tabId key, so the ids()
+                    // lambda must read the fresh list via .value, otherwise onDragEnd would use a stale
+                    // order (same as done for host drag).
+                    val tabIds = rememberUpdatedState(sessions.tabs.map { it.id })
+                    sessions.tabs.forEachIndexed { index, s ->
+                        // Insert line before the chip the dragged tab is currently hovering over.
+                        if (tabDrag.insertLineIndex == index) TabInsertLine()
+                        // On a split tab the chip shows the focused pane: the name changes as focus
+                        // moves between panes.
+                        val focused = s.focusedPane
+                        // A production session paints its chip sunset (strip/border/tint) — the tab row
+                        // is where a wrong-window mistake starts, so the marker sits there too.
+                        val prodTab = isProdHostId(focused.hostId)
+                        val active = s.id == sessions.activeId
+                        val bringIntoView = remember(s.id) { BringIntoViewRequester() }
+                        val pendingReveal = remember(s.id) { mutableStateOf(false) }
+                        // Reveal on selection, viewport resize or label growth. Defer a request
+                        // made during drag until release; an ordinary drag never requests one.
+                        LaunchedEffect(active, bringIntoView, tabViewportWidth, tabLabels) {
+                            if (!active) {
+                                pendingReveal.value = false
+                            } else if (tabDrag.isDragging) {
+                                pendingReveal.value = true
+                            } else {
+                                withFrameNanos {}
+                                if (tabDrag.isDragging) pendingReveal.value = true
+                                else {
+                                    bringIntoView.bringIntoView()
+                                    pendingReveal.value = false
+                                }
+                            }
+                        }
+                        LaunchedEffect(active, bringIntoView, tabDrag.isDragging) {
+                            if (active && !tabDrag.isDragging && pendingReveal.value) {
+                                withFrameNanos {}
+                                if (!tabDrag.isDragging) {
+                                    bringIntoView.bringIntoView()
+                                    pendingReveal.value = false
+                                }
+                            }
+                        }
+                        SessionTabChip(
+                            name = tabLabels.getValue(s.id),
+                            // A recording tab has no connection: its dot and accent are sunset, so it
+                            // never reads as a live (or dead) session.
+                            dot = if (s.isPlayer) Skerry.colors.sunset else sessionDotColor(focused.status),
+                            accent = if (s.isPlayer || prodTab) Skerry.colors.sunset else Skerry.colors.cyan,
+                            split = s.isSplit,
+                            active = active,
+                            // Chips of both sections share one row: selecting one swaps the work area
+                            // (workAreaSection) and leaves the rail on whatever catalog is open.
+                            onClick = { sessions.activate(s.id) },
+                            onClose = { tabDrag.tabClosed(s.id); sessions.close(s.id) },
+                            dragging = tabDrag.draggingTabId == s.id,
+                            modifier = Modifier
+                                .bringIntoViewRequester(bringIntoView)
+                                .tabBoundsAnchor(tabDrag, s.id)
+                                .draggableTab(tabDrag, s.id, ids = { tabIds.value }) { from, to -> sessions.moveTab(from, to) },
+                        )
+                    }
+                    // Insert line at the very end of the row (moving a tab to the tail).
+                    if (tabDrag.insertLineIndex == sessions.tabs.size) TabInsertLine()
+                } else {
+                    state.tabs.forEachIndexed { i, tab ->
+                        SessionTabChip(tab.name, tab.dot.tint(), active = i == state.activeTab, onClick = { state.setTab(i) }, onClose = { state.closeTab(i) })
+                    }
                 }
             }
             // "+" creates a BLANK tab with no session (live mode) and switches to its terminal
