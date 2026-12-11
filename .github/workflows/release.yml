@@ -150,7 +150,8 @@ jobs:
 
   windows-desktop:
     needs: version
-    runs-on: windows-latest
+    # MSVC 19.52 treats libfido2 1.17.0 flexible-array header in u2f.c as C4815 (/WX).
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v7
 
