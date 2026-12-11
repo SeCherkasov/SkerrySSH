@@ -167,6 +167,7 @@ fun DesktopDesignApp(
     trustedCas: TrustedCaController? = null,
     keyGenerator: SshKeyGenerator? = null,
     securityKeyService: app.skerry.shared.securitykey.SecurityKeyService? = null,
+    agentPrompts: app.skerry.ui.connection.AgentSignaturePromptController? = null,
     securityKeyPrompts: app.skerry.ui.securitykey.SecurityKeyPromptController? = null,
     certificateInspector: SshCertificateInspector? = null,
     secretFiles: SecretFileReader? = null,
@@ -408,6 +409,7 @@ fun DesktopDesignApp(
                 // lets this composable build one, so the parameter is null in the shipped app and the
                 // reconnect credentials survived every automatic lock.
                 onBeforeLock = {
+                    agentPrompts?.cancelPending()
                     securityKeyPrompts?.cancelPending()
                     tearDownForLock(
                         tunnels, liveSessions, sync, snippets, runbookRunner, keyboardInteractive, hostTrust,
@@ -434,6 +436,7 @@ fun DesktopDesignApp(
                 // creating the vault. Only if sync was wired into the graph.
                 offerSyncForm = sync?.let { s -> { onDone -> LockWindowChrome(windowChrome) { SyncOnboardingScreen(s, onDone) } } },
             ) { onLock -> DesktopChrome(state, onLock, liveSessions, credentials, onVaultUnlocked, customGroupsProvider, windowChrome)
+                    agentPrompts?.let { app.skerry.ui.connection.AgentSignatureDialog(it) }
                     securityKeyPrompts?.let { app.skerry.ui.securitykey.SecurityKeyPromptHost(it) }
                 }
         } else {

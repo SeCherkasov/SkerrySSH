@@ -103,4 +103,16 @@
     <string name="trust_cert_valid_until">Действителен до</string>
     <string name="trust_cert_not_verified">Система не подтвердила этот сертификат: неполная цепочка или неизвестный ей центр. Для удалённого рабочего стола это обычно; судите по отпечатку.</string>
     <string name="trust_cert_name_mismatch">Сертификат выписан не на тот хост, к которому идёт подключение.</string>
+
+    <!-- Per-host SSH agent permissions. -->
+    <string name="agent_forwarding">Перенаправление SSH-агента</string>
+    <string name="agent_forwarding_warning">Взломанный хост может использовать выбранные ключи для входа на другие серверы, пока сеанс открыт. Закрытые ключи остаются на этом устройстве.</string>
+    <string name="agent_confirm_signatures">Подтверждать каждую подпись</string>
+    <string name="agent_keys_allowlist">Разрешённые ключи (без выбора ключи не передаются)</string>
+    <string name="agent_keys_empty">В хранилище нет закрытых ключей.</string>
+    <string name="agent_signature_title">Разрешить подпись SSH-агента?</string>
+    <string name="agent_signature_body">Этот хост запрашивает аутентификацию локальным ключом. Удалённое назначение невозможно проверить.</string>
+    <string name="agent_allow_once">Разрешить один раз</string>
+    <string name="agent_allow_session">Разрешить на этот сеанс</string>
+    <string name="agent_deny">Отклонить</string>
 </resources>

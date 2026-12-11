@@ -61,6 +61,7 @@ data class AppDependencies(
     val keyGenerator: SshKeyGenerator? = null,
     /** Hardware SSH keys; unavailable backends report a typed error only when invoked. */
     val securityKeyService: app.skerry.shared.securitykey.SecurityKeyService? = null,
+    val agentPrompts: app.skerry.ui.connection.AgentSignaturePromptController? = null,
     val securityKeyPrompts: app.skerry.ui.securitykey.SecurityKeyPromptController? = null,
     /** SSH certificate inspector (Vault → Certificates); `null` on a platform without cert parsing. */
     val certificateInspector: SshCertificateInspector? = null,

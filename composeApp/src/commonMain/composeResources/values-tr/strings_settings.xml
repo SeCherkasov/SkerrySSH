@@ -320,4 +320,5 @@
     <string name="settings_experimental_jump_shell_desc">Bağlantı formu, atlama sunucusunun isteminde ssh yazarak bir sunucuya ulaşmayı önerir — yalnızca kabuğa izin veren bastion sunucuları için. Atlama sunucusuna tek oturum açma bu tür tüm sekmelere hizmet eder. Kapalıyken bu tür profiller bu cihazda bağlanmaz.</string>
     <string name="settings_experimental_trusted_device">Güvenilir cihaz</string>
     <string name="settings_experimental_trusted_device_desc">Güvenlik bölümüne sistem anahtarlığıyla kasa kilidi açmayı ekler. Kapatmak güveni kaldırır.</string>
+    <string name="settings_event_agent_signature">İletilen SSH anahtarı imzası</string>
 </resources>

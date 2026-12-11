@@ -97,6 +97,10 @@ data class Host(
      * bastion refuses; nothing is sent anywhere it would not have gone.
      */
     val jumpViaShell: Boolean = false,
+    /** Local agent access is opt-in and limited to explicitly selected vault key ids. */
+    val agentForwarding: Boolean = false,
+    val agentKeyIds: List<String> = emptyList(),
+    val confirmAgentSignatures: Boolean = true,
     val keepAliveSeconds: Int = 30,
     val vncResizeToWindow: Boolean = false,
     /**
@@ -116,7 +120,12 @@ data class Host(
  * destination's host key check to the jump host, and a peer who edits the shared profile does not
  * get to switch that on for every member: team profiles go through the jump host end to end.
  */
-fun Host.asTeamShared(): Host = if (jumpViaShell) copy(jumpViaShell = false) else this
+fun Host.asTeamShared(): Host = copy(
+    jumpViaShell = false,
+    agentForwarding = false,
+    agentKeyIds = emptyList(),
+    confirmAgentSignatures = true,
+)
 
 /** Whether a session to this profile types `ssh` on its jump host ([Host.jumpViaShell] in effect). */
 val Host.reachedThroughJumpShell: Boolean

@@ -61,6 +61,8 @@ data class SshTarget(
     val container: ContainerSpec? = null,
     val shellCommand: List<String>? = null,
     val jumpShell: Boolean = false,
+    /** Stored host id authorizing a per-connection agent backend; null disables forwarding. */
+    val agentHostId: String? = null,
 )
 
 /**

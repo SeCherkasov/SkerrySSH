@@ -103,4 +103,16 @@
     <string name="trust_cert_valid_until">有效期至</string>
     <string name="trust_cert_not_verified">系统无法验证此证书：证书链不完整或颁发机构未知。对远程桌面而言这很常见；请以指纹为准。</string>
     <string name="trust_cert_name_mismatch">证书所指的主机与所拨接的主机不同。</string>
+
+    <!-- Per-host SSH agent permissions. -->
+    <string name="agent_forwarding">SSH 代理转发</string>
+    <string name="agent_forwarding_warning">会话打开期间，遭入侵的主机可能使用所选密钥登录其他服务器。私钥始终保留在此设备上。</string>
+    <string name="agent_confirm_signatures">确认每次签名</string>
+    <string name="agent_keys_allowlist">允许的密钥（未选择时不共享任何密钥）</string>
+    <string name="agent_keys_empty">保管库中没有私钥。</string>
+    <string name="agent_signature_title">允许 SSH 代理签名？</string>
+    <string name="agent_signature_body">此主机请求使用本地密钥进行身份验证。无法验证远程目标。</string>
+    <string name="agent_allow_once">允许一次</string>
+    <string name="agent_allow_session">在此会话中允许</string>
+    <string name="agent_deny">拒绝</string>
 </resources>

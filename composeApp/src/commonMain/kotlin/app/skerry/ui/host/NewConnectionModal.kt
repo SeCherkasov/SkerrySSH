@@ -361,6 +361,10 @@ fun NewConnectionModal(state: DesktopDesignState, editHost: Host? = null, duplic
                             Field(stringResource(Res.string.conn_field_keep_alive), Modifier.weight(1f)) { KeepAlivePicker(form) }
                         }
                     }
+                    if (form.connectionType == ConnectionType.SSH && !form.typesSshOnJumpHost) {
+                        Spacer14()
+                        AgentForwardingSection(form, credentials?.credentials.orEmpty())
+                    }
                     // Experimental, behind its setting — but a profile that already carries the choice
                     // shows it, so it can be seen and turned off.
                     if (form.jumpViaShellApplies && (state.settings.jumpViaShellOffered || form.jumpViaShell)) {

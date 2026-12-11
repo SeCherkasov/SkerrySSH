@@ -324,4 +324,5 @@
     <string name="settings_experimental_jump_shell_desc">连接表单提供在跳板主机提示符下输入 ssh 来连接主机的选项——适用于只允许 shell 的堡垒机。登录跳板主机一次即可用于所有此类标签页。关闭时，此类配置在本设备上不会连接。</string>
     <string name="settings_experimental_trusted_device">受信任设备</string>
     <string name="settings_experimental_trusted_device_desc">在“安全”中添加通过系统密钥环解锁保险库。关闭后信任将被清除。</string>
+    <string name="settings_event_agent_signature">已转发的 SSH 密钥签名</string>
 </resources>

@@ -63,6 +63,9 @@ enum class SecurityEventType {
      * the count.
      */
     SyncRecordsRejected,
+
+    /** A forwarded signature was issued. Detail contains the credential ID. */
+    AgentSignature,
 }
 
 /**

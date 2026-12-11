@@ -104,4 +104,16 @@
     <string name="trust_cert_valid_until">Gültig bis</string>
     <string name="trust_cert_not_verified">Das System konnte dieses Zertifikat nicht verifizieren — eine unvollständige Kette oder eine unbekannte Zertifizierungsstelle. Bei Remote Desktop normal; beurteile es anhand des Fingerabdrucks.</string>
     <string name="trust_cert_name_mismatch">Das Zertifikat nennt einen anderen Host als den angewählten.</string>
+
+    <!-- Per-host SSH agent permissions. -->
+    <string name="agent_forwarding">SSH-Agent-Weiterleitung</string>
+    <string name="agent_forwarding_warning">Ein kompromittierter Host kann ausgewählte Schlüssel zur Anmeldung auf anderen Servern verwenden, solange diese Sitzung geöffnet ist. Private Schlüssel bleiben auf diesem Gerät.</string>
+    <string name="agent_confirm_signatures">Jede Signatur bestätigen</string>
+    <string name="agent_keys_allowlist">Erlaubte Schlüssel (ohne Auswahl werden keine Schlüssel geteilt)</string>
+    <string name="agent_keys_empty">Keine privaten Schlüssel im Tresor.</string>
+    <string name="agent_signature_title">SSH-Agent-Signatur erlauben?</string>
+    <string name="agent_signature_body">Dieser Host fordert eine Authentifizierung mit einem lokalen Schlüssel an. Das entfernte Ziel kann nicht überprüft werden.</string>
+    <string name="agent_allow_once">Einmal erlauben</string>
+    <string name="agent_allow_session">Für diese Sitzung erlauben</string>
+    <string name="agent_deny">Ablehnen</string>
 </resources>

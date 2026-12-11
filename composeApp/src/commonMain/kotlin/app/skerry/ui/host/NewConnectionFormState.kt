@@ -216,6 +216,14 @@ class NewConnectionFormState {
 
     /** Keep-alive cadence for this profile's sessions, seconds (0 = off); see [Host.keepAliveSeconds]. */
     var keepAliveSeconds: Int by mutableStateOf(30)
+    var agentForwarding: Boolean by mutableStateOf(false)
+    var agentKeyIds: List<String> by mutableStateOf(emptyList())
+        private set
+    var confirmAgentSignatures: Boolean by mutableStateOf(true)
+
+    fun toggleAgentKey(id: String) {
+        agentKeyIds = if (id in agentKeyIds) agentKeyIds - id else agentKeyIds + id
+    }
 
     // Auth: mode plus fields for each kind (kept side by side so switching doesn't lose input).
     var authMode: AuthMode by mutableStateOf(AuthMode.ASK)
@@ -357,6 +365,9 @@ class NewConnectionFormState {
         connectionType = connectionType,
         jumpHostId = jumpHostId,
         jumpViaShell = typesSshOnJumpHost,
+        agentForwarding = agentForwarding && connectionType == ConnectionType.SSH && !typesSshOnJumpHost,
+        agentKeyIds = agentKeyIds,
+        confirmAgentSignatures = confirmAgentSignatures,
         keepAliveSeconds = keepAliveSeconds,
         notes = normalizeNotes(notes),
         // Only a container profile stores a spec: on another type the (possibly leftover) fields
@@ -426,6 +437,9 @@ class NewConnectionFormState {
             aiPolicy = host.aiPolicy
             jumpHostId = host.jumpHostId
             jumpViaShell = host.jumpViaShell
+            agentForwarding = host.agentForwarding
+            agentKeyIds = host.agentKeyIds
+            confirmAgentSignatures = host.confirmAgentSignatures
             keepAliveSeconds = host.keepAliveSeconds
             host.rdp?.let { spec ->
                 rdpLoadBalanceInfo = spec.loadBalanceInfo
