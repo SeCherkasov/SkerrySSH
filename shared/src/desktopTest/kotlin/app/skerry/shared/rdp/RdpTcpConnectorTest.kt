@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
+import jdk.net.ExtendedSocketOptions
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -71,6 +72,41 @@ class RdpTcpConnectorTest {
         0x02, flags.toByte(), 0x08, 0x00,
         selectedProtocol.toByte(), 0x00, 0x00, 0x00,
     )
+
+    private fun serveTlsHandshake(tls: SSLContext) = serve { socket ->
+        DataInputStream(socket.getInputStream()).let { readPacket(it) }
+        socket.getOutputStream().apply { write(connectionConfirm(RdpSecurityProtocol.SSL)); flush() }
+        val secure = tls.socketFactory.createSocket(socket, null, socket.port, false) as SSLSocket
+        secure.useClientMode = false
+        secure.startHandshake()
+    }
+
+    @Test
+    fun `idle sessions retain TCP probes after clearing the negotiation read timeout`() {
+        serveTlsHandshake(RdpTestCertificates.serverContext())
+        lateinit var client: Socket
+        val connection = runBlocking {
+            RdpTcpConnector(
+                certificateVerifier = RecordingVerifier(),
+                openSocket = { host, port -> Socket(host, port).also { client = it } },
+            ).connect(host = server.inetAddress.hostAddress, port = server.localPort)
+        }
+        try {
+            connection.clearReadTimeout()
+            assertEquals(0, client.soTimeout, "a healthy idle desktop must not time out")
+            assertTrue(client.keepAlive, "clearing the read timeout must retain TCP keepalive")
+            val expected = listOf(
+                ExtendedSocketOptions.TCP_KEEPIDLE to 60,
+                ExtendedSocketOptions.TCP_KEEPINTERVAL to 10,
+                ExtendedSocketOptions.TCP_KEEPCOUNT to 3,
+            )
+            for ((option, value) in expected) {
+                if (option in client.supportedOptions()) assertEquals(value, client.getOption(option), option.name())
+            }
+        } finally {
+            connection.close()
+        }
+    }
 
     @Test
     fun `a server that accepts the connection and then says nothing does not hang the client`() {
@@ -161,13 +197,7 @@ class RdpTcpConnectorTest {
     @Test
     fun `the server certificate is offered to the verifier before anything is sent`() {
         val tls = RdpTestCertificates.serverContext(commonName = "win-host")
-        serve { socket ->
-            DataInputStream(socket.getInputStream()).let { readPacket(it) }
-            socket.getOutputStream().apply { write(connectionConfirm(RdpSecurityProtocol.SSL)); flush() }
-            val secure = tls.socketFactory.createSocket(socket, null, socket.port, false) as SSLSocket
-            secure.useClientMode = false
-            secure.startHandshake()
-        }
+        serveTlsHandshake(tls)
         val offers = mutableListOf<RdpCertificateOffer>()
 
         val connection = connect(verifier = RecordingVerifier(onVerify = offers::add))

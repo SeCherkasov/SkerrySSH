@@ -1,5 +1,6 @@
 package app.skerry.shared.vnc
 
+import app.skerry.shared.io.enableRemoteDesktopKeepAlive
 import app.skerry.shared.graphics.RemoteDesktopDiagnostics
 import app.skerry.shared.graphics.RemoteFramebuffer
 import app.skerry.shared.graphics.remoteStatsTrace
@@ -42,6 +43,7 @@ class VncTcpTransport(
     override suspend fun connect(target: SshTarget, auth: VncAuth): VncSession =
         withContext(Dispatchers.IO) {
             val socket = openSocket(target.host, target.port)
+            socket.enableRemoteDesktopKeepAlive()
             val session = VncSocketSession(socket, auth, inflaterFactory, challengeResponder, imageDecoder)
             try {
                 session.handshake()

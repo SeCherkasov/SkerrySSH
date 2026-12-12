@@ -1,5 +1,6 @@
 package app.skerry.shared.rdp
 
+import app.skerry.shared.io.enableRemoteDesktopKeepAlive
 import app.skerry.shared.io.causeChain
 import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
@@ -163,6 +164,7 @@ class RdpTcpConnector(
     ): RdpConnection {
         onStage(RdpConnectStage.Tcp)
         val socket = openSocket(host, port)
+        socket.enableRemoteDesktopKeepAlive()
         socket.soTimeout = negotiationTimeoutMillis
         // Cancellation cannot interrupt the blocking reads below, but closing the socket under them
         // can; on success the connection owns the socket and this handler is gone by then.
