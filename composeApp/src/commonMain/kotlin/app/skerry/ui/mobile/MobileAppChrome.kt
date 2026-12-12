@@ -321,24 +321,17 @@ internal fun MobileChrome(
                     onDismiss = state::dismissCastError,
                 )
             }
-            // Pencil icon on a folder header → Rename/Delete group dialog. The controller edits
-            // profiles (renameGroup/deleteGroup), the store syncs collapsed state. Desktop GroupDialog parity.
             state.renamingGroup?.let { groupName ->
-                val hosts = LocalHosts.current
-                MobileGroupRenameDialog(
+                app.skerry.ui.host.HostGroupDialog(
                     initialName = groupName,
+                    mobile = true,
                     onDismiss = state::dismissRenameGroup,
-                    onSave = { newName ->
-                        hosts?.renameGroup(groupName, newName)
-                        state.onGroupRenamed(groupName, newName)
+                ) { target ->
+                    if (state.renamingGroup == groupName) {
+                        if (target == null) state.onGroupDeleted(groupName) else state.onGroupRenamed(groupName, target)
                         state.dismissRenameGroup()
-                    },
-                    onDelete = {
-                        hosts?.deleteGroup(groupName)
-                        state.onGroupDeleted(groupName)
-                        state.dismissRenameGroup()
-                    },
-                )
+                    }
+                }
             }
             // A server asking for a second factor mid-connect: above the sheets, since the connection
             // is blocked on this answer and it can arrive over any of them.

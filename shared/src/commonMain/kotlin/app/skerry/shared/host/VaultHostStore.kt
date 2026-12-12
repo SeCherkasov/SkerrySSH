@@ -58,25 +58,13 @@ class VaultHostStore(
 
     override fun putAll(hosts: List<Host>): Unit = vault.transaction {
         if (hosts.isEmpty()) return@transaction
-        val writes = mutableListOf<VaultWrite>()
-        try {
-            hosts.forEach { writes += VaultWrite(it.id, RecordType.HOST, codec.encode(it)) }
-            // Preserve an unreadable layout and its other fields, exactly as a single put does.
-            val current = layout.readOrNull()
-            if (current != null) {
-                val known = current.hostOrder.toHashSet()
-                val added = hosts.map { it.id }.filter { known.add(it) }
-                if (added.isNotEmpty()) {
-                    val payload = VaultRecordCodec.json.encodeToString(
-                        WorkspaceLayout.serializer(), current.copy(hostOrder = current.hostOrder + added),
-                    ).encodeToByteArray()
-                    writes += VaultWrite(WorkspaceLayoutStore.LAYOUT_ID, RecordType.GROUP, payload)
-                }
-            }
-            vault.putAll(writes)
-        } finally {
-            writes.forEach { it.payload.fill(0) }
+        val current = layout.readOrNull()
+        val updated = current?.let {
+            val known = it.hostOrder.toHashSet()
+            val added = hosts.map { host -> host.id }.filter { id -> known.add(id) }
+            it.copy(hostOrder = it.hostOrder + added)
         }
+        commitBatch(hosts, current, updated)
     }
 
     override fun remove(id: String) = vault.transaction {
@@ -89,27 +77,79 @@ class VaultHostStore(
     }
 
     override fun reorder(transform: (List<Host>) -> List<Host>) = vault.transaction {
-        // Read-compute-write under one vault lock: otherwise a concurrent mergeRemote from
-        // background sync landing between the all() snapshot and the write below would be clobbered
-        // with a stale order.
-        val current = all()
+        val existing = layout.readOrNull()
+        val current = codec.list { it.id }.sortedByOrder(existing?.hostOrder.orEmpty()) { it.id }
         val updated = transform(current)
         requireSameIds(current, updated) { it.id }
-        // Only rewrite profiles whose content actually changed (e.g. group via moveHostToGroup/
-        // renameGroup) — a pure reorder shouldn't bump every record's version (extra sync traffic).
+        commitBatch(changedHosts(current, updated), existing, existing?.copy(
+            hostOrder = reorderedIds(existing.hostOrder, current, updated),
+        ))
+    }
+
+    override fun editGroup(
+        oldName: String,
+        newName: String?,
+        beforeCommit: () -> Unit,
+        transform: (List<Host>) -> List<Host>,
+    ) = vault.transaction {
+        // Unlike a plain reorder, this operation cannot succeed with only half the group renamed.
+        val existing = checkNotNull(layout.readOrNull()) { "Workspace layout cannot be read" }
+        val current = codec.list { it.id }.sortedByOrder(existing.hostOrder) { it.id }
+        val updated = transform(current)
+        requireSameIds(current, updated) { it.id }
+        val updatedLayout = existing.copy(
+            hostOrder = reorderedIds(existing.hostOrder, current, updated),
+            groups = editedGroups(existing.groups, oldName, newName),
+            remoteDesktopGroups = editedGroups(existing.remoteDesktopGroups, oldName, newName),
+        )
+        commitBatch(changedHosts(current, updated), existing, updatedLayout, beforeCommit)
+    }
+
+    private fun changedHosts(current: List<Host>, updated: List<Host>): List<Host> {
         val byId = current.associateBy { it.id }
-        for (host in updated) {
-            if (byId[host.id] != host) codec.put(host.id, host)
+        return updated.filter { byId[it.id] != it }
+    }
+
+    private fun editedGroups(groups: List<String>, oldName: String, newName: String?): List<String> {
+        if (oldName !in groups || oldName == newName) return groups
+        val merged = mutableSetOf<String>()
+        return groups.mapNotNull { if (it == oldName) newName else it }
+            .filter { it != newName || merged.add(it) }
+    }
+
+    private fun reorderedIds(existing: List<String>, current: List<Host>, updated: List<Host>): List<String> {
+        if (current.map { it.id } == updated.map { it.id }) return existing
+        val readable = current.mapTo(mutableSetOf()) { it.id }
+        val replacements = updated.map { it.id }.iterator()
+        // An unreadable profile is still live. Keep its slot so it returns to the same position
+        // after another key becomes available, rather than silently dropping it from the layout.
+        return buildList {
+            existing.forEach { id ->
+                if (id !in readable) add(id) else if (replacements.hasNext()) add(replacements.next())
+            }
+            while (replacements.hasNext()) add(replacements.next())
         }
-        // Skipped like the writes above when the layout cannot be read: the record also holds the
-        // group list, and writing the new host order over a record we could not read would replace
-        // that list with an empty one. The profile changes above are already committed.
-        val existing = layout.readOrNull() ?: return@transaction
-        // Only when the order actually moved: a content-only transform (renameGroup, unbinding a
-        // deleted secret) would otherwise bump the layout record on every call, and that record is
-        // the whole account's host order under LWW — a device still holding an older order would
-        // push it back over a reorder made elsewhere.
-        val order = updated.map { it.id }
-        if (order != existing.hostOrder) layout.write(existing.copy(hostOrder = order))
+    }
+
+    private fun commitBatch(
+        hosts: List<Host>,
+        currentLayout: WorkspaceLayout?,
+        updatedLayout: WorkspaceLayout?,
+        beforeCommit: () -> Unit = {},
+    ) {
+        val writes = mutableListOf<VaultWrite>()
+        try {
+            hosts.forEach { writes += VaultWrite(it.id, RecordType.HOST, codec.encode(it)) }
+            if (updatedLayout != null && updatedLayout != currentLayout) {
+                val payload = VaultRecordCodec.json.encodeToString(
+                    WorkspaceLayout.serializer(), updatedLayout,
+                ).encodeToByteArray()
+                writes += VaultWrite(WorkspaceLayoutStore.LAYOUT_ID, RecordType.GROUP, payload)
+            }
+            beforeCommit()
+            if (writes.isNotEmpty()) vault.putAll(writes)
+        } finally {
+            writes.forEach { it.payload.fill(0) }
+        }
     }
 }

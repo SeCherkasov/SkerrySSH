@@ -8,6 +8,7 @@ import app.skerry.shared.host.HostStore
 import app.skerry.shared.rdp.RdpFileImport
 import app.skerry.shared.rdp.RdpSpec
 import app.skerry.shared.ssh.SshConfigHost
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -450,7 +451,7 @@ class HostManagerControllerTest {
     }
 
     @Test
-    fun `renameGroup rewrites group on all member hosts`() {
+    fun `renameGroup rewrites group on all member hosts`() = runTest {
         val store = FakeHostStore(
             Host("1", "a", "a.local", 22, "u", "Prod"),
             Host("2", "b", "b.local", 22, "u", "Dev"),
@@ -458,20 +459,20 @@ class HostManagerControllerTest {
         )
         val controller = HostManagerController(store) { "x" }
 
-        controller.renameGroup("Prod", "Production")
+        assertTrue(HostGroupEdit(controller, null).submit("Prod", "Production"))
 
         assertEquals(listOf("Production", "Production", "Dev"), controller.hosts.map { it.group })
     }
 
     @Test
-    fun `deleteGroup ungroups its hosts but keeps the profiles`() {
+    fun `deleteGroup ungroups its hosts but keeps the profiles`() = runTest {
         val store = FakeHostStore(
             Host("1", "a", "a.local", 22, "u", "Prod"),
             Host("2", "b", "b.local", 22, "u", "Dev"),
         )
         val controller = HostManagerController(store) { "x" }
 
-        controller.deleteGroup("Prod")
+        assertTrue(HostGroupEdit(controller, null).submit("Prod", null))
 
         assertEquals(setOf("1", "2"), controller.hosts.map { it.id }.toSet())
         assertEquals(null, controller.find("1")?.group)

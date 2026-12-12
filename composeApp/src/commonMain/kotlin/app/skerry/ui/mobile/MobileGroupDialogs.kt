@@ -134,13 +134,15 @@ internal fun MobileGroupRenameDialog(
     onSave: (String) -> Unit,
     onDelete: () -> Unit,
     hint: String = stringResource(Res.string.conn_group_rename_hint),
+    busy: Boolean = false,
+    error: String? = null,
 ) {
     var name by remember(initialName) { mutableStateOf(initialName) }
     // Canonical here so the controller (Host.group) and the collapsed set see the same key: two
     // forms of one name desync the folder's fold state and draw it as two folders.
     val canonical = normalizeGroup(name)?.takeIf { it != initialName }
-    val canSave = canonical != null
-    val submit = { canonical?.let(onSave); Unit }
+    val canSave = !busy && canonical != null
+    val submit: () -> Unit = { if (canSave) onSave(canonical) }
     // System back/gesture dismisses the dialog (like tapping the scrim), intercepted before frame navigation.
     PlatformBackHandler(onBack = onDismiss)
     MobileCenteredDialog(onDismiss = onDismiss) {
@@ -152,17 +154,18 @@ internal fun MobileGroupRenameDialog(
         CompositionLocalProvider(LocalFieldLabel provides stringResource(Res.string.shell_group_name_placeholder)) {
             MobileFormInput(
                 name,
-                { name = capText(it, MAX_GROUP_LENGTH) },
+                { if (!busy) name = capText(it, MAX_GROUP_LENGTH) },
                 "Production",
                 selectAllOnFocus = name == initialName,
             )
         }
+        app.skerry.ui.sync.SyncFormError(error)
         Spacer(Modifier.height(18.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(
                 Modifier
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDelete)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = !busy, onClick = onDelete)
                     .padding(horizontal = 14.dp, vertical = 13.dp),
             ) {
                 Txt(stringResource(Res.string.conn_group_delete), color = Skerry.colors.sunset, size = 15.sp, weight = FontWeight.Medium)
@@ -172,7 +175,7 @@ internal fun MobileGroupRenameDialog(
                 Modifier
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (canSave) Skerry.colors.cyan else Skerry.colors.cyan.copy(alpha = 0.4f))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = submit)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = canSave, onClick = submit)
                     .padding(horizontal = 18.dp, vertical = 13.dp),
             ) {
                 Txt(stringResource(Res.string.conn_save), color = Skerry.colors.ink, size = 15.sp, weight = FontWeight.Bold)

@@ -619,20 +619,22 @@ internal fun DesktopChrome(
                     onSave = { name -> state.addCustomGroup(name, gd.section); state.dismissGroupDialog() },
                     onDelete = null,
                 )
-                is GroupDialog.Rename -> GroupEditDialog(
+                is GroupDialog.Rename -> app.skerry.ui.host.HostGroupDialog(
                     initialName = gd.name,
+                    mobile = false,
                     onDismiss = state::dismissGroupDialog,
-                    onSave = { name ->
-                        hosts?.renameGroup(gd.name, name)
-                        state.renameGroupName(gd.name, name)
+                    folders = groupCatalog,
+                ) { target ->
+                    if (state.groupDialog === gd) {
+                        // The vault batch already updated both folder lists. Only previews keep them locally.
+                        when {
+                            vault != null -> state.moveCollapsedGroup(gd.name, target)
+                            target == null -> state.removeCustomGroup(gd.name)
+                            else -> state.renameGroupName(gd.name, target)
+                        }
                         state.dismissGroupDialog()
-                    },
-                    onDelete = {
-                        hosts?.deleteGroup(gd.name)
-                        state.removeCustomGroup(gd.name)
-                        state.dismissGroupDialog()
-                    },
-                )
+                    }
+                }
                 null -> {}
             }
             // Confirm disconnecting a session (power) / closing a pane — destructive, no auto-reconnect.

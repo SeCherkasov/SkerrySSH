@@ -16,6 +16,29 @@ import kotlin.test.assertNull
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class FileVaultBatchTest {
     @Test
+    fun `a group change cannot persist only the hosts before the fifth replacement`() = runTest {
+        initializeVaultCrypto()
+        val crypto = IonspinVaultCrypto()
+        var replacements = 0
+        val vault = FileVault("/vault".toPath(), crypto, "device", FakeFileSystem(), harden = {
+            check(++replacements != 5) { "simulated storage failure" }
+        }, now = { TS })
+        vault.createWithDataKey(crypto.newDataKey())
+        val store = VaultHostStore(vault)
+        val original = List(10) { host("h$it").copy(group = "Prod") }
+        store.putAll(original)
+        val key = vault.exportDataKey()!!
+        replacements = 0
+        val renamed = original.map { it.copy(group = "Ops") }
+        val result = runCatching { store.reorder { hosts -> hosts.map { it.copy(group = "Ops") } } }
+        vault.lock()
+        assertEquals(UnlockResult.Success, vault.unlockWithDataKey(key))
+        assertEquals(if (result.isSuccess) renamed else original, store.all())
+        result.getOrThrow()
+        assertEquals(1, replacements)
+    }
+
+    @Test
     fun `host batch and layout persist once and wake sync once`() = runTest {
         initializeVaultCrypto()
         val fs = FakeFileSystem()
