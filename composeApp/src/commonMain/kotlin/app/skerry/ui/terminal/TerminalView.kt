@@ -296,6 +296,9 @@ internal fun LivePaneBody(
                 st.terminal,
                 Modifier.fillMaxSize(),
                 focused = focused,
+                // Desktop terminal: the funnel field owns IME input (fcitx5 and friends reach the
+                // PTY through it); hardware keys still flow through the pane's preview handler.
+                imeInput = true,
                 cursorOverlay = rememberTypingHint(pane.id),
                 onOpenPath = openPath,
                 onExplainFailedCommand = if (explainEnabled) ({ mark ->

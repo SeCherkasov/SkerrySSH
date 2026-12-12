@@ -388,14 +388,25 @@ fun TerminalScreen(
     // waits for a tap. The find bar owns the keyboard while it is open, and only the focused pane
     // of a split may hold it — that is how the keyboard follows the ⌘/Ctrl+Shift+arrow chord.
     val searchOpen = state.search.query != null
+    val funnelAvailable = imeInput && !closed && !searchOpen
+    // The mobile-only chrome branches (tap-to-type, selection handles, phone find-bar layout) key
+    // on this, not on [imeInput]: the desktop now runs the same funnel path without growing the
+    // phone's touch chrome.
+    val touchInput = imeInput && isSoftKeyboardPlatform
     // [hasFocus] is what keeps the claim from taking the keyboard off a sibling that owns it — the
     // assistant's ask field and the sidebar's filter are no one's modal.
     val hasFocus = remember(state) { mutableStateOf(false) }
+    // Desktop: the claim retargets to the funnel field (the IME owns text input there), so the
+    // claimable node is the invisible field instead of the pane. Touch keeps the pane as the
+    // claimed node and stays disabled on the IME path — the phone waits for a tap.
+    val claimFocus = if (imeInput && !isSoftKeyboardPlatform) imeFocusRequester else focusRequester
+    val claimEnabled = if (isSoftKeyboardPlatform) focused && !closed && !imeInput && !searchOpen
+    else focused && !closed && !searchOpen
     ClaimKeyboard(
-        focusRequester,
+        claimFocus,
         state,
         focused = hasFocus,
-        enabled = focused && !closed && !imeInput && !searchOpen,
+        enabled = claimEnabled,
     )
 
     // Color queries (OSC 10/11/12, OSC 4) are answered with the theme this pane is drawn in.
@@ -985,6 +996,9 @@ fun TerminalScreen(
       // node within its own verticalScroll makes Compose scroll that container to "reveal" the node
       // when it takes focus, and clicking the pane back into focus slid the whole screen up by a
       // couple of rows. Nothing scrollable wraps this Box, so taking focus moves nothing.
+      // Single definition the focus report and the typed-copy guard below both read: the funnel is
+      // composed on the desktop IME path while the session is live and the find bar is closed.
+      val funnelComposed = funnelAvailable && !isSoftKeyboardPlatform
       Box(
           Modifier
               .fillMaxSize()
@@ -1047,13 +1061,57 @@ fun TerminalScreen(
               }
               // Focus reporting (DEC 1004): vim/tmux get ESC[I/ESC[O on terminal window focus.
               .onFocusChanged {
-                  hasFocus.value = it.isFocused
-                  state.notifyFocus(it.isFocused)
+                  // Touch reports the pane's own focus, byte-for-byte as it shipped. Desktop reads
+                  // hasFocus while the funnel (a descendant of this Box) holds the keyboard, so the
+                  // claim stays live and the focus report keeps saying "terminal"; with the funnel
+                  // absent the pane's own focus decides, as before — the find bar lives outside
+                  // this Box and reports its own focus loss the way it always did.
+                  val holdsFocus = when {
+                      isSoftKeyboardPlatform -> it.isFocused
+                      funnelComposed -> it.hasFocus
+                      else -> it.isFocused
+                  }
+                  hasFocus.value = holdsFocus
+                  state.notifyFocus(holdsFocus)
               }
               .onPreviewKeyEvent { event ->
                 // Toggle the link (hand) cursor as Ctrl is pressed/released without moving the mouse.
                 // Runs before the KeyDown guard so a Ctrl KeyUp also clears it. Never consumes the event.
                 hoverPos?.let { updateHoverAffordance(it, event.isCtrlPressed) }
+                // IME-owned printables are dropped here, at the very top: this is the one place the
+                // guard runs for every event shape the platform delivers.
+                //
+                // Touch: the soft keyboard sends a key event AND the hidden field already feeds the
+                // character, so the key copy must not reach the grid a second time.
+                //
+                // Desktop: AWT re-delivers a printable as a KEY_TYPED event after the KEY_PRESSED
+                // copy the grid already sent — Compose maps it to the Unknown type, and foundation's
+                // field handler would insert it into the focused funnel (isTypedEvent ignores
+                // modifiers), so the shell would receive the character twice (Alt+B arriving as
+                // "ESC b b" is the failure mode that motivates this). The copy carries the same
+                // modifiers as the press, so consuming only unmodified printables would leak the
+                // typed copies of local Ctrl chords on non-Latin-1 layouts (a Russian Ctrl+ч) and
+                // still double-send Alt/meta chords; the chords themselves are handled from the
+                // KEY_PRESSED above the field, dead keys and lone modifiers never produce a
+                // KEY_TYPED, and Cmd on macOS is excluded by AWT — so while the funnel field owns
+                // the keyboard, every printable Unknown event is ours to drop. KeyUp carries the
+                // character too but never inserts anything, so it still falls through.
+                // Split into locals so no single condition exceeds the complexity budget: the
+                // desktop branch must stay scoped to Unknown + funnel mounted (the call-site
+                // comment above explains the modifier choices).
+                val softKeyboardPrintable = isSoftKeyboardEvent(event) &&
+                    isImeOwnedPrintable(
+                        imeInput,
+                        event.isCtrlPressed,
+                        event.isAltPressed,
+                        event.utf16CodePoint,
+                    )
+                val desktopTypedPrintable = event.type == KeyEventType.Unknown &&
+                    funnelComposed &&
+                    isPrintableCodePoint(event.utf16CodePoint)
+                if (softKeyboardPrintable || desktopTypedPrintable) {
+                    return@onPreviewKeyEvent true
+                }
                 if (event.type != KeyEventType.KeyDown || closed) return@onPreviewKeyEvent false
                 if (event.isCtrlPressed && event.isShiftPressed && !event.isAltPressed) {
                     when (event.key) {
@@ -1070,11 +1128,6 @@ fun TerminalScreen(
                             }
                         }
                     }
-                }
-                if (isImeOwnedPrintable(imeInput, event.isCtrlPressed, event.isAltPressed, event.utf16CodePoint) &&
-                    isSoftKeyboardEvent(event)
-                ) {
-                    return@onPreviewKeyEvent true
                 }
                 // --- Reverse history search (Ctrl-R): while the overlay is open, keys drive it, not the PTY ---
                 if (state.reverseSearch.query != null) {
@@ -1315,12 +1368,16 @@ fun TerminalScreen(
                     }
                 }
             }
-            .pointerInput(state, metrics) {
+            .pointerInput(state, metrics, funnelAvailable) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     textToolbar.hide()
                     if (down.type == PointerType.Mouse) {
-                        focusRequester.requestFocus()
+                        // This handler restarts when the funnel mounts or unmounts: a click after
+                        // Find opens or the session closes must focus the grid, rather than request
+                        // focus through the field's detached requester.
+                        if (funnelAvailable && !isSoftKeyboardPlatform) imeFocusRequester.requestFocus()
+                        else focusRequester.requestFocus()
                         val mods = currentEvent.keyboardModifiers
                         val shift = mods.isShiftPressed
                         // Left button with mouse tracking held: translate press/drag/release into reports
@@ -1425,7 +1482,7 @@ fun TerminalScreen(
                                 state.extendSelection(posAt(change.position.x, change.position.y))
                             }
                             if (state.selection?.isEmpty != false) state.clearSelection() else { showCopyMenu(); publishPrimary() }
-                        } else if (imeInput) {
+                        } else if (touchInput && funnelAvailable) {
                             // Not a long press: if the finger is already released — it's a tap, raise the
                             // keyboard; if still on screen (scrolling took the gesture) — leave it.
                             val released = currentEvent.changes.none { it.id == down.id && it.pressed }
@@ -1438,6 +1495,44 @@ fun TerminalScreen(
                 }
             },
       )
+      // Touch input: an invisible field captures soft-keyboard characters ([ImeFunnelField]), holding
+      // no text of its own. Stood down while the search panel is open: two fields fighting over the
+      // soft keyboard would send the query into the PTY.
+      if (funnelAvailable) {
+          ImeFunnelField(
+              name = stringResource(Res.string.term_keyboard_input),
+              modifier = Modifier.focusRequester(imeFocusRequester),
+              keyboardOptions = KeyboardOptions(
+                  capitalization = KeyboardCapitalization.None,
+                  autoCorrectEnabled = false,
+                  keyboardType = KeyboardType.Ascii,
+                  imeAction = ImeAction.None,
+              ),
+          ) { raw ->
+              // The funnel reports real input only, so sticky-ctrl never burns on an empty delta.
+              val out = imeTransform?.invoke(raw) ?: raw
+              if (out.isNotEmpty()) {
+                  // The vault's idle auto-lock sees no key event for this path (the soft keyboard
+                  // is its own window), and typing into a session is the plainest evidence there
+                  // is that the user is still here.
+                  userActivity()
+                  state.clearSelection()
+                  textToolbar.hide()
+                  // While reverse-search is open — the soft keyboard edits the query, not the PTY:
+                  // DEL → backspace, Enter(CR) → accept, printable chars → into the query.
+                  if (state.reverseSearch.query != null) {
+                      for (ch in out) when (ch.code) {
+                          127, 8 -> state.reverseSearch.backspace() // DEL / BS
+                          13, 10 -> state.reverseSearch.accept() // CR / LF — accept
+                          else -> if (ch.code >= 0x20) state.reverseSearch.append(ch.toString())
+                      }
+                  } else {
+                      state.typeInput(out) // feeds autocomplete (soft keyboard), then goes to the PTY
+                  }
+              }
+          }
+      }
+
       }
 
       // Cursor overlay over the text per the DECSCUSR shape. Block — fill the cell + redraw the char in
@@ -1529,10 +1624,10 @@ fun TerminalScreen(
           }
       }
 
-      // Touch selection handles ("drops" at the edges). Drawn only on the mobile path ([imeInput]): the
+      // Touch selection handles ("drops" at the edges). Drawn only on the touch path ([touchInput]): the
       // overlay is inside the same padding as the text, offset vertically by the current scroll so the
       // handles stay on the selection edges while scrolling. On a mouse (desktop) there are none.
-      if (imeInput && !closed) {
+      if (touchInput && !closed) {
           val sel = state.selection
           val anchors = sel?.takeIf { !it.isEmpty }?.let { selectionHandleAnchors(it, metrics) }
           if (anchors != null) {
@@ -1545,43 +1640,6 @@ fun TerminalScreen(
           }
       }
 
-      // Touch input: an invisible field captures soft-keyboard characters ([ImeFunnelField]), holding
-      // no text of its own. Stood down while the search panel is open: two fields fighting over the
-      // soft keyboard would send the query into the PTY.
-      if (imeInput && !closed && !searchOpen) {
-          ImeFunnelField(
-              name = stringResource(Res.string.term_keyboard_input),
-              modifier = Modifier.focusRequester(imeFocusRequester),
-              keyboardOptions = KeyboardOptions(
-                  capitalization = KeyboardCapitalization.None,
-                  autoCorrectEnabled = false,
-                  keyboardType = KeyboardType.Ascii,
-                  imeAction = ImeAction.None,
-              ),
-          ) { raw ->
-              // The funnel reports real input only, so sticky-ctrl never burns on an empty delta.
-              val out = imeTransform?.invoke(raw) ?: raw
-              if (out.isNotEmpty()) {
-                  // The vault's idle auto-lock sees no key event for this path (the soft keyboard
-                  // is its own window), and typing into a session is the plainest evidence there
-                  // is that the user is still here.
-                  userActivity()
-                  state.clearSelection()
-                  textToolbar.hide()
-                  // While reverse-search is open — the soft keyboard edits the query, not the PTY:
-                  // DEL → backspace, Enter(CR) → accept, printable chars → into the query.
-                  if (state.reverseSearch.query != null) {
-                      for (ch in out) when (ch.code) {
-                          127, 8 -> state.reverseSearch.backspace() // DEL / BS
-                          13, 10 -> state.reverseSearch.accept() // CR / LF — accept
-                          else -> if (ch.code >= 0x20) state.reverseSearch.append(ch.toString())
-                      }
-                  } else {
-                      state.typeInput(out) // feeds autocomplete (soft keyboard), then goes to the PTY
-                  }
-              }
-          }
-      }
 
       // Command-mark gutter (OSC 133): the left padding strip, above the (input-only) text
       // underlay and below the overlays that follow. Composes nothing until the shell reports
@@ -1628,7 +1686,7 @@ fun TerminalScreen(
       // pane's top edge over the terminal: on a phone it spans the width (its controls would not
       // fit otherwise), on desktop it hugs the right corner like a browser's find bar.
       if (searchOpen && !closed) {
-          if (imeInput) {
+          if (touchInput) {
               TerminalSearchBar(state, expand = true, modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(6.dp))
           } else {
               TerminalSearchBar(state, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp))

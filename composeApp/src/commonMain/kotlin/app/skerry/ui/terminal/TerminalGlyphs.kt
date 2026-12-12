@@ -64,9 +64,12 @@ import app.skerry.ui.theme.Skerry
  * (desktop) or the system text toolbar's "Copy" menu that appears after touch selection
  * ([LocalTextToolbar]). Typing clears both selection and menu.
  *
- * [imeInput] enables the mobile input path: the soft keyboard does not send key events to
- * [onPreviewKeyEvent], so input is captured from a hidden field ([app.skerry.ui.design.ImeFunnelField]).
- * Desktop keeps this `false`, relying on the physical keyboard via [mapTerminalKey].
+ * [imeInput] enables the IME funnel path ([app.skerry.ui.design.ImeFunnelField]): on touch the
+ * soft keyboard does not send key events to [onPreviewKeyEvent], and on desktop a Wayland/X11
+ * input method delivers its committed text through the funnel field rather than as key events.
+ * Both paths feed the PTY from the hidden field; hardware keys still flow through
+ * [onPreviewKeyEvent] and [mapTerminalKey], which drops the printables the field already
+ * delivered ([isImeOwnedPrintable]).
  *
  * [imeTransform] (IME path only) post-processes what the funnel reports before sending —
  * the mobile key panel routes it through sticky-ctrl ([app.skerry.ui.mobile.applyStickyCtrl]) so

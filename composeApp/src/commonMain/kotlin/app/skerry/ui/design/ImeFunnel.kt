@@ -10,8 +10,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.copyText
+import androidx.compose.ui.semantics.cutText
+import androidx.compose.ui.semantics.editableText
+import androidx.compose.ui.semantics.getTextLayoutResult
+import androidx.compose.ui.semantics.inputText
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.textSelectionRange
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
@@ -78,14 +87,40 @@ internal fun editBetween(base: String, value: String): String {
 }
 
 /**
+ * The composition (preedit) range the input method is currently streaming into this buffer, or
+ * `null` when there is none.
+ *
+ * Foundation tracks the composing region on the edit buffer itself, but both the buffer-side
+ * composition APIs and the accessor on it are internal, and there is no public API for them —
+ * so the accessor is resolved per platform. Desktop reads it off the buffer through the JVM
+ * surface and degrades to `null` on every failure (the funnel's pre-guard behaviour); touch has
+ * no composition to suppress this way and reports none.
+ */
+internal expect fun Any.compositionRangeOrNull(): TextRange?
+
+/**
+ * What one funnel edit tells the session, given whether the input method is still composing and
+ * the text the edit produced: `null` while composing — the edit is a preedit fragment ("n", "ni",
+ * …) that must not reach the PTY — and otherwise the text the edit added against the resting
+ * anchors, exactly what the commit meant however much preedit the earlier silent edits left in
+ * the buffer. ImeFunnelCompositionTest pins this pure contract and the reflection accessor;
+ * ImeFunnelPreeditTest sends composing edits through the actual field's platform input request.
+ */
+internal fun funnelEmission(composing: Boolean, bufferText: String): String? {
+    if (composing) return null
+    return editBetween(FUNNEL_TEXT, bufferText).ifEmpty { null }
+}
+
+/**
  * The invisible field itself: holds IME focus and feeds [onInput], drawing nothing and keeping
  * nothing.
  *
  * What the keyboard types never becomes the field's value: an [InputTransformation] is handed the
  * edited buffer synchronously, reads the difference from the anchors as bytes for the session, and
- * reverts the buffer in place. The field is at [FUNNEL_TEXT] before the edit and after it, so what
- * an accessibility service can read out of `EditableText` is six zero-width spaces — on a login
- * prompt the alternative is a password.
+ * restores the resting state in place. Composing text (preedit) stays in the buffer while the
+ * input method decides and the commit replaces it. Semantics always expose only [FUNNEL_TEXT],
+ * including during composition: at a login prompt the preedit may contain a password. Text layout
+ * and clipboard semantics cannot extract the private buffer either.
  *
  * Synchronously is the whole point. The `TextFieldValue` overload this used to be built on carried
  * its reset through a recomposition, so edits the keyboard delivered inside one frame were read
@@ -96,7 +131,7 @@ internal fun editBetween(base: String, value: String): String {
  * the IME is told anything, and the value it reads against is the one the field is resting at.
  *
  * [onInput] is therefore called on the main thread from inside the edit, and it may neither block nor
- * throw: foundation commits the reverted buffer only after the transformation returns, so an
+ * throw: foundation commits the restored buffer only after the transformation returns, so an
  * exception would strand the typed character in the editor's own buffer and send it again with the
  * next keypress. Callers write state and hand bytes to a session, both non-blocking.
  *
@@ -118,16 +153,60 @@ internal fun ImeFunnelField(
     val input = rememberUpdatedState(onInput)
     val funnel = remember {
         InputTransformation {
-            val typed = editBetween(originalText.toString(), asCharSequence().toString())
-            // Read first, then revert, then report: the buffer foundation commits after this
-            // returns has to be the anchors, and the caller must not see an edit the field kept.
-            revertAllChanges()
-            if (typed.isNotEmpty()) input.value(typed)
+            // A desktop input method streams its composition (preedit) into the buffer before the
+            // commit — one edit per keystroke, each carrying a live composition range: foundation
+            // delivers IME text as user edits, so this transformation sees the fragments too.
+            // Emitting them would send pinyin ("n", "ni", …) to the PTY ahead of the committed
+            // text. While a composition is live this transformation is a no-op: foundation
+            // preserves the composition of an edit the filter did not touch, so the input method
+            // session survives untouched. Reverting instead would null the composition while the
+            // IME is still composing, and DesktopTextInputService2 answers that with
+            // component.endComposition() and a dropped next IME event — the session would die on
+            // the first keystroke. The buffer rests with the preedit in it only while the input
+            // method is deciding; the commit that replaces the composition clears it, the
+            // emission then reads against the resting anchors, and the restore below puts the
+            // field back to rest.
+            val composing = compositionRangeOrNull()?.collapsed == false
+            val emission = funnelEmission(composing, asCharSequence().toString())
+            if (!composing) {
+                // Restore the resting state directly rather than reverting: after no-op composing
+                // edits the buffer's original value still carries the preedit, and a revert would
+                // restore that. Replacing the whole content re-anchors the field whatever the
+                // edit did, and the caret returns to the end of the anchors for the next event.
+                replace(0, length, FUNNEL_TEXT)
+                selection = TextRange(FUNNEL_TEXT.length)
+            }
+            if (emission != null) input.value(emission)
         }
     }
     BasicTextField(
         state = state,
-        modifier = Modifier.size(1.dp).fieldName(name).then(modifier),
+        modifier = Modifier.size(1.dp).fieldName(name)
+            .semantics {
+                // Override Foundation's text properties on the field itself, including its
+                // unmerged semantics. The IME still receives the real composing buffer.
+                inputText = AnnotatedString(FUNNEL_TEXT)
+                editableText = AnnotatedString(FUNNEL_TEXT)
+                textSelectionRange = TextRange(FUNNEL_TEXT.length)
+                getTextLayoutResult { false }
+                copyText { false }
+                cutText { false }
+            }
+            .onFocusChanged { focus ->
+                // Losing focus interrupts a composition without a commit event: foundation's
+                // blur-time commitComposition() travels the early-return path that skips every
+                // InputTransformation, so the abandoned preedit would rest in the buffer and
+                // leak to the session with the next commit. A programmatic edit bypasses the
+                // transformation and never emits; it puts the field back to rest, discarding
+                // text that was never committed.
+                if (!focus.isFocused) {
+                    state.edit {
+                        replace(0, length, FUNNEL_TEXT)
+                        selection = TextRange(FUNNEL_TEXT.length)
+                    }
+                }
+            }
+            .then(modifier),
         inputTransformation = funnel,
         textStyle = FUNNEL_TEXT_STYLE,
         keyboardOptions = keyboardOptions,

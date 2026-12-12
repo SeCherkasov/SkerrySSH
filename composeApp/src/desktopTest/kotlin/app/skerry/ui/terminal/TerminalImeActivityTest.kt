@@ -9,9 +9,6 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.text.font.FontFamily
-import app.skerry.shared.ssh.PtySize
-import app.skerry.shared.terminal.TerminalSession
-import app.skerry.shared.terminal.TerminalState
 import app.skerry.ui.app.LocalUserActivity
 import app.skerry.ui.design.DesignFonts
 import app.skerry.ui.design.LocalFonts
@@ -22,10 +19,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -111,19 +104,4 @@ class TerminalImeActivityTest {
         assertEquals(controlByte('c'), session.sent(), "the transformed byte never reached the PTY")
         scope.cancel()
     }
-}
-
-/** A session that never speaks back, and keeps what was typed at it. */
-private class SilentSession : TerminalSession {
-    private val bytes = StringBuilder()
-
-    fun sent(): String = bytes.toString()
-
-    override val state: StateFlow<TerminalState> = MutableStateFlow(TerminalState.Open)
-    override val output: Flow<ByteArray> = MutableSharedFlow()
-    override suspend fun send(data: ByteArray) {
-        bytes.append(data.decodeToString())
-    }
-    override suspend fun resize(size: PtySize) = Unit
-    override suspend fun close() = Unit
 }

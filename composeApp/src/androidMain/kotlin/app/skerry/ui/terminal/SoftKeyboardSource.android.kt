@@ -6,3 +6,5 @@ import androidx.compose.ui.input.key.KeyEvent
 // is -1); physical keyboards report a real deviceId >= 0.
 internal actual fun isSoftKeyboardEvent(event: KeyEvent): Boolean =
     event.nativeKeyEvent.deviceId < 0
+
+internal actual val isSoftKeyboardPlatform: Boolean = true
