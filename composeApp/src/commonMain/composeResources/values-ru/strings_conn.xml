@@ -82,6 +82,7 @@
     <string name="conn_group_new">Новая группа…</string>
     <string name="conn_group_new_title">Новая группа</string>
     <string name="conn_group_rename_title">Переименовать группу</string>
+    <string name="conn_group_update_failed">Не удалось изменить группу. Проверьте хранилище и повторите попытку.</string>
     <string name="conn_group_rename_hint">Хосты этой группы переедут с новым именем.</string>
     <string name="conn_group_delete">Удалить группу</string>
     <string name="conn_tag_add_placeholder">добавить тег…</string>

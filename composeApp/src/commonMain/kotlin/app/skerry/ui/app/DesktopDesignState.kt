@@ -546,14 +546,7 @@ class DesktopDesignState(
         onCustomGroupsChange(customGroups)
     }
 
-    /**
-     * Rename a group in the side channel: updates the empty-group list and the collapsed set
-     * ([old]->[new]). Rewriting `Host.group` on real profiles is done by
-     * [app.skerry.ui.host.HostManagerController.renameGroup] — the calling UI invokes both. Case-exact
-     * matching, as in [app.skerry.ui.host.renameHostGroup], so the side channel doesn't drift from
-     * profiles (including case-only edits). Name is trimmed and stripped of newlines; empty/unchanged
-     * [new] is a no-op.
-     */
+    /** In-memory previews update their own folders. Vault-backed edits reload them after commit. */
     fun renameGroupName(old: String, new: String) {
         val n = new.trim().filterNot { it == '\n' || it == '\r' }
         if (n.isEmpty() || n == old) return
@@ -562,10 +555,7 @@ class DesktopDesignState(
             customGroups = customGroups.map { if (it.name == old) it.copy(name = n) else it }.distinct()
             onCustomGroupsChange(customGroups)
         }
-        if (old in collapsedGroups) {
-            collapsedGroups = collapsedGroups - old + n
-            onCollapsedGroupsChange(collapsedGroups)
-        }
+        moveCollapsedGroup(old, n)
     }
 
     /** Remove custom group [name] from the side channel (empty-group list + collapsed set). */
@@ -574,10 +564,15 @@ class DesktopDesignState(
             customGroups = customGroups.filterNot { it.name == name }
             onCustomGroupsChange(customGroups)
         }
-        if (name in collapsedGroups) {
-            collapsedGroups = collapsedGroups - name
-            onCollapsedGroupsChange(collapsedGroups)
-        }
+        moveCollapsedGroup(name, null)
+    }
+
+    /** The vault owns folder names. Only the local fold state follows a committed edit here. */
+    internal fun moveCollapsedGroup(name: String, target: String?) {
+        if (name !in collapsedGroups || name == target) return
+        val remaining = collapsedGroups - name
+        collapsedGroups = if (target == null) remaining else remaining + target
+        onCollapsedGroupsChange(collapsedGroups)
     }
 
     fun toggleSanitize() { sanitize = !sanitize }

@@ -82,6 +82,7 @@
     <string name="conn_group_new">Neue Gruppe…</string>
     <string name="conn_group_new_title">Neue Gruppe</string>
     <string name="conn_group_rename_title">Gruppe umbenennen</string>
+    <string name="conn_group_update_failed">Die Gruppe konnte nicht aktualisiert werden. Prüfe den Tresor und versuche es erneut.</string>
     <string name="conn_group_rename_hint">Hosts in dieser Gruppe wechseln gemeinsam zum neuen Namen.</string>
     <string name="conn_group_delete">Gruppe löschen</string>
     <string name="conn_tag_add_placeholder">Tag hinzufügen…</string>

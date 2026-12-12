@@ -8,6 +8,9 @@ import app.skerry.shared.vault.SyncMeta
 import app.skerry.shared.vault.UnlockResult
 import app.skerry.shared.vault.Vault
 import app.skerry.shared.vault.VaultRecord
+import app.skerry.shared.vault.VaultWrite
+import app.skerry.shared.vault.WorkspaceLayout
+import kotlinx.coroutines.CancellationException
 import app.skerry.shared.vault.WorkspaceLayoutStore
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -190,6 +193,109 @@ class VaultHostStoreTest {
     fun `all on a locked vault is empty rather than throwing`() {
         val store = VaultHostStore(LockedVault)
         assertTrue(store.all().isEmpty())
+    }
+
+    @Test
+    fun `group edit batches changed profiles and both custom group lists only`() {
+        val backing = FakeVault()
+        val vault = BatchVault(backing)
+        val store = VaultHostStore(vault)
+        store.putAll(listOf(host("a", group = "old"), host("hidden"), host("b"), host("c", group = "old")))
+        val layout = WorkspaceLayoutStore(backing)
+        layout.write(WorkspaceLayout(listOf("a", "hidden", "b", "c"), listOf("old", "keep", "new"), listOf("rd", "old", "new")))
+        backing.unreadable += "hidden"
+        val before = backing.records().associateBy { it.id }
+        vault.batches.clear()
+        val reads = backing.readsOutsideTransaction
+
+        store.editGroup("old", "new", {}) { hosts ->
+            hosts.reversed().map { if (it.group == "old") it.copy(group = "new") else it }
+        }
+
+        assertEquals(reads, backing.readsOutsideTransaction)
+        assertEquals(listOf("c", "a", WorkspaceLayoutStore.LAYOUT_ID), vault.batches.single().map { it.id })
+        assertTrue(vault.batches.flatten().all { write -> write.payload.all { it == 0.toByte() } })
+        assertEquals(WorkspaceLayout(listOf("c", "hidden", "b", "a"), listOf("new", "keep"), listOf("rd", "new")), layout.read())
+        assertEquals(before.getValue("hidden"), backing.records().single { it.id == "hidden" })
+        assertEquals(before.getValue("b"), backing.records().single { it.id == "b" })
+        assertEquals(listOf("new", null, "new"), store.all().map { it.group })
+    }
+
+    @Test
+    fun `group deletion removes matching empty groups from both lists`() {
+        val vault = FakeVault()
+        val layout = WorkspaceLayoutStore(vault)
+        layout.write(WorkspaceLayout(groups = listOf("old", "keep"), remoteDesktopGroups = listOf("old", "rd")))
+        VaultHostStore(vault).editGroup("old", null, {}) { it }
+        assertEquals(listOf("keep"), layout.read().groups)
+        assertEquals(listOf("rd"), layout.read().remoteDesktopGroups)
+    }
+
+    @Test
+    fun `group edit refuses unreadable layout or invalid ids before writing`() {
+        val backing = FakeVault()
+        val vault = BatchVault(backing)
+        val store = VaultHostStore(vault)
+        store.put(host("a", group = "old"))
+        vault.batches.clear()
+        backing.unreadable += WorkspaceLayoutStore.LAYOUT_ID
+        assertFailsWith<IllegalStateException> {
+            store.editGroup("old", "new", {}) { it.map { host -> host.copy(group = "new") } }
+        }
+        backing.unreadable.clear()
+        assertEquals("old", store.all().single().group)
+        assertFailsWith<IllegalArgumentException> { store.editGroup("old", null, {}) { emptyList() } }
+        assertTrue(vault.batches.isEmpty())
+    }
+
+    @Test
+    fun `before commit cancellation and batch failure preserve records and wipe buffers`() {
+        val backing = FakeVault()
+        val vault = BatchVault(backing)
+        val store = VaultHostStore(vault)
+        store.put(host("a", group = "old"))
+        val before = backing.records()
+        vault.batches.clear()
+        assertFailsWith<CancellationException> {
+            store.editGroup("old", "new", { throw CancellationException() }) { it.map { host -> host.copy(group = "new") } }
+        }
+        assertTrue(vault.batches.isEmpty())
+        vault.fail = true
+        assertFailsWith<IllegalStateException> {
+            store.editGroup("old", "new", {}) { it.map { host -> host.copy(group = "new") } }
+        }
+        assertEquals(before, backing.records())
+        assertTrue(vault.batches.flatten().all { write -> write.payload.all { it == 0.toByte() } })
+    }
+
+    @Test
+    fun `no-op edits do not write and reorder preserves unreadable order slots`() {
+        val backing = FakeVault()
+        val vault = BatchVault(backing)
+        val store = VaultHostStore(vault)
+        store.putAll(listOf(host("a"), host("hidden"), host("b")))
+        backing.unreadable += "hidden"
+        vault.batches.clear()
+        store.reorder { it }
+        store.editGroup("absent", "new", {}) { it }
+        assertTrue(vault.batches.isEmpty())
+        store.reorder { it.reversed() }
+        assertEquals(listOf(WorkspaceLayoutStore.LAYOUT_ID), vault.batches.single().map { it.id })
+        assertEquals(listOf("b", "hidden", "a"), WorkspaceLayoutStore(backing).read().hostOrder)
+        backing.unreadable += WorkspaceLayoutStore.LAYOUT_ID
+        vault.batches.clear()
+        store.reorder { it.map { host -> host.copy(group = "new") } }
+        assertEquals(setOf("a", "b"), vault.batches.single().map { it.id }.toSet())
+    }
+
+    private class BatchVault(private val backing: FakeVault) : Vault by backing {
+        val batches = mutableListOf<List<VaultWrite>>()
+        var fail = false
+        override fun putAll(writes: List<VaultWrite>) {
+            batches += writes.toList()
+            check(!fail) { "injected batch failure" }
+            backing.putAll(writes)
+        }
     }
 
     /** Locked vault: reads return empty, mutators throw (matches the real [FileVault]). */

@@ -74,6 +74,8 @@ fun GroupDialog(
     onSave: (String) -> Unit,
     onDelete: (() -> Unit)?,
     renameSubtitle: String = stringResource(Res.string.shell_group_rename_subtitle),
+    busy: Boolean = false,
+    error: String? = null,
 ) {
     val editing = onDelete != null
     var name by remember { mutableStateOf(initialName) }
@@ -86,7 +88,7 @@ fun GroupDialog(
     // `Host.group` in the vault and to the side channel of empty/collapsed groups, and a name that
     // reached them in two forms would draw as two folders no one can tell apart.
     val canonical = normalizeGroup(name)
-    val save = { canonical?.let(onSave); Unit }
+    val save: () -> Unit = { if (!busy && canonical != null) onSave(canonical) }
     ModalScrim(onDismiss = onDismiss) {
         Column(
             Modifier
@@ -112,6 +114,7 @@ fun GroupDialog(
             // field places the caret.
             BasicTextField(
                 value = draft.textFieldValue(name),
+                readOnly = busy,
                 onValueChange = { draft.accept(it, name) { name = capText(it, MAX_GROUP_LENGTH) } },
                 singleLine = true,
                 textStyle = TextStyle(color = Skerry.colors.text, fontSize = 13.sp, fontFamily = LocalFonts.current.ui),
@@ -140,13 +143,14 @@ fun GroupDialog(
                     }
                 },
             )
+            app.skerry.ui.sync.SyncFormError(error)
             Row(
                 Modifier.fillMaxWidth().padding(top = 18.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (onDelete != null) {
-                    Box(Modifier.clip(RoundedCornerShape(7.dp)).clickable(onClick = onDelete).padding(horizontal = 14.dp, vertical = 9.dp)) {
+                    Box(Modifier.clip(RoundedCornerShape(7.dp)).clickable(enabled = !busy, onClick = onDelete).padding(horizontal = 14.dp, vertical = 9.dp)) {
                         Txt(stringResource(Res.string.shell_group_delete), color = Skerry.colors.sunset, size = 12.5.sp)
                     }
                 }
@@ -155,7 +159,7 @@ fun GroupDialog(
                 PrimaryButton(
                     if (editing) stringResource(Res.string.shell_save) else stringResource(Res.string.shell_create),
                     onClick = save,
-                    enabled = canonical != null,
+                    enabled = !busy && canonical != null,
                     modifier = Modifier.testTag(UiTags.FORM_SAVE),
                 )
             }

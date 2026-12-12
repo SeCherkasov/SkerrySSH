@@ -1,13 +1,8 @@
 package app.skerry.shared.host
 
-/**
- * Persistent storage for host manager profiles. Platform implementation is file-based (desktop),
- * like [app.skerry.shared.ssh.KnownHostsStore]. The contract is synchronous: mutations are rare and
- * UI-initiated, no encryption yet.
- *
- * Implementations must be thread-safe: there are no background callers like the key verifier, but
- * the contract doesn't forbid multi-threaded access.
- */
+import app.skerry.shared.vault.requireSameIds
+
+/** Synchronous, thread-safe profile storage. Vault-backed group edits run on a worker. */
 interface HostStore {
     /** All profiles in insertion/update order. */
     fun all(): List<Host>
@@ -30,4 +25,21 @@ interface HostStore {
      * a lost secret reference). The error message must not include the [Host] values themselves.
      */
     fun reorder(transform: (List<Host>) -> List<Host>)
+
+    /**
+     * Changes group membership and matching custom folders together. [newName] null deletes the
+     * group. Persistent stores commit the transformed profiles and layout in one batch;
+     * [beforeCommit] can abort immediately before that batch is submitted.
+     */
+    fun editGroup(
+        oldName: String,
+        newName: String?,
+        beforeCommit: () -> Unit,
+        transform: (List<Host>) -> List<Host>,
+    ) = reorder { current ->
+        val updated = transform(current)
+        requireSameIds(current, updated) { it.id }
+        beforeCommit()
+        updated
+    }
 }

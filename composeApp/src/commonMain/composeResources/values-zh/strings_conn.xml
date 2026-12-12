@@ -82,6 +82,7 @@
     <string name="conn_group_new">新建分组…</string>
     <string name="conn_group_new_title">新建分组</string>
     <string name="conn_group_rename_title">重命名分组</string>
+    <string name="conn_group_update_failed">无法更新分组。请检查保险库后重试。</string>
     <string name="conn_group_rename_hint">此分组中的主机将随新名称移动。</string>
     <string name="conn_group_delete">删除分组</string>
     <string name="conn_tag_add_placeholder">添加标签…</string>

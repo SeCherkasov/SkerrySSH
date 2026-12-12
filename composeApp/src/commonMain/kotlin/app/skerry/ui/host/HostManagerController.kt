@@ -59,7 +59,7 @@ data class HostDraft(
  * mutations to the store, rereading [hosts] after each one. Id generation is injected ([newId]) —
  * deterministic in tests, a UUID generator on the platform.
  *
- * The store is synchronous (mutations are rare, UI-initiated), so the controller holds no
+ * The store is synchronous. [HostGroupEdit] runs group writes on a worker. The controller holds no
  * coroutine scope of its own, unlike [app.skerry.ui.connection.ConnectionController], which hosts
  * the terminal output stream.
  */
@@ -287,23 +287,9 @@ class HostManagerController(
         hosts = canonicalHosts()
     }
 
-    /**
-     * Rename group [oldName] to [newName] across all profiles. Computed by pure [renameHostGroup]
-     * under the store's lock (like other reorders); the id set is preserved. The calling UI handles
-     * empty/collapsed groups separately.
-     */
-    fun renameGroup(oldName: String, newName: String) {
-        store.reorder { renameHostGroup(it, oldName, newName) }
-        hosts = canonicalHosts()
-    }
-
-    /**
-     * "Delete" group [name]: its hosts are ungrouped (`Host.group`=`null`, moving to Ungrouped) —
-     * the profiles themselves and their secrets are untouched. Implemented via [renameHostGroup] to `null`.
-     */
-    fun deleteGroup(name: String) {
-        store.reorder { renameHostGroup(it, name, null) }
-        hosts = canonicalHosts()
+    /** Storage phase of [HostGroupEdit]. A null target ungroups the hosts without deleting them. */
+    internal fun renameGroup(oldName: String, newName: String?, beforeCommit: () -> Unit) {
+        store.editGroup(oldName, newName, beforeCommit) { renameHostGroup(it, oldName, newName) }
     }
 }
 

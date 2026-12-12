@@ -82,6 +82,7 @@
     <string name="conn_group_new">Yeni grup…</string>
     <string name="conn_group_new_title">Yeni grup</string>
     <string name="conn_group_rename_title">Grubu yeniden adlandır</string>
+    <string name="conn_group_update_failed">Grup güncellenemedi. Kasayı kontrol edip tekrar deneyin.</string>
     <string name="conn_group_rename_hint">Bu gruptaki sunucular yeni adla birlikte taşınır.</string>
     <string name="conn_group_delete">Grubu sil</string>
     <string name="conn_tag_add_placeholder">etiket ekle…</string>

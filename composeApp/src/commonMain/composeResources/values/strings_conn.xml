@@ -82,6 +82,7 @@
     <string name="conn_group_new">New group…</string>
     <string name="conn_group_new_title">New group</string>
     <string name="conn_group_rename_title">Rename group</string>
+    <string name="conn_group_update_failed">Could not update the group. Check the vault and try again.</string>
     <string name="conn_group_rename_hint">Hosts in this group move with the new name.</string>
     <string name="conn_group_delete">Delete group</string>
     <string name="conn_tag_add_placeholder">add tag…</string>
