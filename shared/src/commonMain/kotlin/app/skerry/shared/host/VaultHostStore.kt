@@ -1,5 +1,10 @@
 package app.skerry.shared.host
 
+import app.skerry.shared.ssh.SshConfigHost
+import app.skerry.shared.ssh.SshConfigImport
+import app.skerry.shared.ssh.SshConfigImportPlan
+import app.skerry.shared.vault.Credential
+import app.skerry.shared.vault.CredentialStore
 import app.skerry.shared.vault.RecordType
 import app.skerry.shared.vault.TrashStore
 import app.skerry.shared.vault.Vault
@@ -65,6 +70,26 @@ class VaultHostStore(
             it.copy(hostOrder = it.hostOrder + added)
         }
         commitBatch(hosts, current, updated)
+    }
+
+    /** Plan against the authoritative labels and commit file references, profiles and order together. */
+    fun importSshConfig(
+        parsed: List<SshConfigHost>,
+        selected: Set<String>,
+        defaultUser: String?,
+        newId: () -> String,
+        beforeCommit: () -> Unit = {},
+    ): SshConfigImportPlan = vault.transaction {
+        check(vault.isUnlocked)
+        val plan = SshConfigImport.plan(
+            parsed, selected, defaultUser, newId,
+            CredentialStore(vault).all().mapTo(mutableSetOf()) { it.label },
+        )
+        if (plan.hosts.isEmpty()) return@transaction plan
+        val current = checkNotNull(layout.readOrNull()) { "Workspace layout cannot be read" }
+        val updated = current.copy(hostOrder = current.hostOrder + plan.hosts.map { it.id })
+        commitBatch(plan.hosts, current, updated, beforeCommit, plan.credentials)
+        plan
     }
 
     override fun remove(id: String) = vault.transaction {
@@ -136,9 +161,14 @@ class VaultHostStore(
         currentLayout: WorkspaceLayout?,
         updatedLayout: WorkspaceLayout?,
         beforeCommit: () -> Unit = {},
+        credentials: List<Credential> = emptyList(),
     ) {
         val writes = mutableListOf<VaultWrite>()
         try {
+            credentials.forEach {
+                val payload = VaultRecordCodec.json.encodeToString(Credential.serializer(), it).encodeToByteArray()
+                writes += VaultWrite(it.id, RecordType.CREDENTIAL, payload)
+            }
             hosts.forEach { writes += VaultWrite(it.id, RecordType.HOST, codec.encode(it)) }
             if (updatedLayout != null && updatedLayout != currentLayout) {
                 val payload = VaultRecordCodec.json.encodeToString(

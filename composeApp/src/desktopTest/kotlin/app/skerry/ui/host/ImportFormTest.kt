@@ -39,6 +39,20 @@ import kotlin.test.assertTrue
 class ImportFormTest {
 
     @Test
+    fun `a large preview only composes the visible aliases`() {
+        val state = DesktopDesignState()
+        val parsed = SshConfigParseResult(
+            hosts = List(1000) { PARSED.hosts.first().copy(alias = "host-$it") },
+            warnings = emptyList(),
+        )
+        runForm({ SshConfigImportModal(state, parsed) }) {
+            onNodeWithText("host-0").assertExists()
+            onNodeWithText("host-999").assertDoesNotExist()
+            onNodeWithTag(UiTags.FORM_CANCEL).performClick()
+        }
+    }
+
+    @Test
     fun `importing an ssh config brings its hosts into the catalog`() {
         val hosts = seededHosts()
         val before = hosts.hosts.size

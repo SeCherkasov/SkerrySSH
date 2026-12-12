@@ -365,9 +365,10 @@ class HostManagerControllerTest {
             SshConfigHost("skip", "10.0.0.3", 22, user = null, proxyJump = null, identityFile = null),
         )
 
-        val count = controller.importSshConfig(parsed, selected = setOf("web", "bastion"), defaultUser = "me")
+        val plan = controller.persistSshConfig(parsed, selected = setOf("web", "bastion"), defaultUser = "me")
+        controller.reload()
 
-        assertEquals(2, count)
+        assertEquals(2, plan.hosts.size)
         assertEquals(setOf("web", "bastion"), controller.hosts.map { it.label }.toSet())
         val web = controller.hosts.single { it.label == "web" }
         val bastion = controller.hosts.single { it.label == "bastion" }

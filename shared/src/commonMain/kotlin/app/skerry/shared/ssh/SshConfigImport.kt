@@ -6,7 +6,7 @@ import app.skerry.shared.vault.CredentialSecret
 
 /**
  * What an `ssh_config` import will create: [hosts] and the file-backed [credentials] they reference.
- * Both carry final ids, so the caller only persists them (credentials first — hosts point at them).
+ * Both carry final ids and must be persisted in one batch so references cannot outlive a failed import.
  */
 data class SshConfigImportPlan(
     val hosts: List<Host>,
