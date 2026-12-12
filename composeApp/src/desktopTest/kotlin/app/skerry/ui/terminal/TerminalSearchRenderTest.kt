@@ -7,11 +7,13 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.use
 import app.skerry.shared.ssh.PtySize
+import app.skerry.shared.terminal.TerminalPos
 import app.skerry.shared.terminal.TerminalSession
 import app.skerry.shared.terminal.TerminalState
 import app.skerry.ui.design.DesignFonts
@@ -114,6 +116,47 @@ class TerminalSearchRenderTest {
                     !it.hasColorNear(match)
                 }
                 assertFalse(closed.hasColorNear(current), "the selected-hit wash must be gone on that frame too")
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun selectionCoversWideCellsAndComposesWithSearchAndExplicitBackgrounds() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val session = ScriptedSession()
+        val state = TerminalScreenState(session, scope, nowMillis = eagerPublishClock())
+        val theme = TerminalThemes.NightSea
+        try {
+            ImageComposeScene(width = 800, height = 500, density = Density(1f)).use { scene ->
+                scene.setContent {
+                    SkerryTheme {
+                        CompositionLocalProvider(
+                            LocalTerminalTheme provides theme,
+                            LocalFonts provides DesignFonts(FontFamily.Default, FontFamily.Monospace, FontFamily.Default),
+                        ) { TerminalScreen(state, Modifier.fillMaxSize(), fixedGrid = PtySize(80, 24)) }
+                    }
+                }
+                val frames = SceneFrames(scene)
+                frames.settle(layoutFrames)
+                session.print("\u001b[?25l\u001b[8;1H中文\u001b[8msecret\u001b[0m\r\n\u001b[41mred\u001b[0m")
+                frames.awaitFrame("wide cells") { state.screen.getOrNull(7)?.firstOrNull()?.text == "中" }
+                state.beginSelection(TerminalPos(8, 3))
+                state.extendSelection(TerminalPos(7, 0))
+                val selected = theme.selection.compositeOver(theme.background)
+                val red = theme.selection.compositeOver(theme.ansi[1])
+                val pixels = frames.awaitFrame("selection over both backgrounds") {
+                    it.hasColorNear(selected.toArgb()) && it.hasColorNear(red.toArgb())
+                }
+                assertFalse(pixels.hasColorNear(theme.ansi[1].toArgb()), "selected red cells retain no plain red")
+                assertFalse(state.selectedSpeechPreview().orEmpty().contains("secret"))
+                state.search.open()
+                state.search.updateQuery("中文")
+                val hit = theme.searchCurrentMatch.over(selected)
+                frames.awaitFrame("search remains above selection") { it.hasColorNear(hit) }
+                state.clearSelection()
+                frames.awaitFrame("clearing selection restores the cell background") { it.hasColorNear(theme.ansi[1].toArgb()) }
             }
         } finally {
             scope.cancel()
