@@ -1,11 +1,15 @@
 package app.skerry.server.db
 
+import org.jetbrains.exposed.v1.core.JoinType
+import org.jetbrains.exposed.v1.core.alias
 import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.count
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.statements.api.ExposedBlob
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.jdbc.upsert
@@ -97,15 +101,27 @@ class TeamScopeRepository(private val db: Database) {
      * describes how the team is organised.
      */
     suspend fun scopesFor(teamId: String, accountId: String, all: Boolean): List<TeamScopeRow> = dbTransaction(db) {
-        val grants = TeamScopeGrants.selectAll().where { TeamScopeGrants.teamId eq teamId }.map {
-            Triple(it[TeamScopeGrants.scopeId], it[TeamScopeGrants.accountId], it[TeamScopeGrants.envelope].bytes)
-        }
-        val counts = grants.groupingBy { it.first }.eachCount()
-        val mine = grants.filter { it.second == accountId }.associate { it.first to it.third }
-        TeamScopes.selectAll().where { TeamScopes.teamId eq teamId }
-            .map { it[TeamScopes.scopeId] to it[TeamScopes.keyEpoch] }
-            .filter { (scopeId, _) -> all || scopeId in mine }
-            .map { (scopeId, epoch) -> TeamScopeRow(scopeId, epoch, counts[scopeId] ?: 0, mine[scopeId]) }
+        // A single statement keeps the epoch, envelope and count on the same snapshot during a
+        // rekey. Only the caller's grant contributes a blob. A manager can also see empty scopes.
+        val grants = TeamScopeGrants
+        val count = grants.accountId.count().alias("members")
+        val counts = grants.select(grants.scopeId, count)
+            .where { grants.teamId eq teamId }
+            .groupBy(grants.scopeId)
+            .alias("counts")
+        val scopes = TeamScopes
+        scopes.join(grants, if (all) JoinType.LEFT else JoinType.INNER, additionalConstraint = {
+            (scopes.teamId eq grants.teamId) and (scopes.scopeId eq grants.scopeId) and
+                (grants.accountId eq accountId)
+        }).join(counts, JoinType.LEFT, scopes.scopeId, counts[grants.scopeId])
+            .select(scopes.scopeId, scopes.keyEpoch, counts[count], grants.envelope)
+            .where { scopes.teamId eq teamId }
+            .map {
+                TeamScopeRow(
+                    it[scopes.scopeId], it[scopes.keyEpoch],
+                    it.getOrNull(counts[count])?.toInt() ?: 0, it.getOrNull(grants.envelope)?.bytes,
+                )
+            }
     }
 
     suspend fun exists(teamId: String, scopeId: String): Boolean = dbTransaction(db) {
