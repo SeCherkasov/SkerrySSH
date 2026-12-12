@@ -106,6 +106,8 @@
     <string name="sync_fail_account_exists">Konto existiert bereits</string>
     <string name="sync_fail_pairing_expired">Kopplungscode abgelaufen</string>
     <string name="sync_fail_network">Server ist nicht erreichbar</string>
+    <string name="sync_fail_record_too_large">Ein Datensatz ist zu groß zum Synchronisieren. Verkleinere den einzelnen Datensatz und versuche es erneut.</string>
+    <string name="sync_fail_request_too_large">Der Server hat den Upload abgelehnt. Prüfe das Größenlimit für Anfragen auf dem Server oder Proxy und das Speicherkontingent des Kontos.</string>
     <string name="sync_fail_protocol">Sync-Protokollfehler</string>
     <string name="sync_fail_connect">Verbinden fehlgeschlagen</string>
     <string name="sync_fail_code_malformed">Das sieht nicht nach einem Kopplungscode aus</string>

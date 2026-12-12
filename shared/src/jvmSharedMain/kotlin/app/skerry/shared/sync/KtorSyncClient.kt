@@ -647,7 +647,6 @@ class KtorSyncClient(
     private fun String.unb64(): ByteArray = Base64.getDecoder().decode(this)
 
     private fun RecordDto.toRemote() = RemoteRecord(id, type, version, updatedAt, deviceId, deleted, blob.unb64())
-    private fun RemoteRecord.toWire() = RecordDto(id, type, version, updatedAt, deviceId, deleted, blob.b64())
 
     companion object {
         /**

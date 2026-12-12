@@ -1,6 +1,8 @@
 package app.skerry.ui.sync
 
 import app.skerry.ui.generated.resources.Res
+import app.skerry.ui.generated.resources.sync_fail_record_too_large
+import app.skerry.ui.generated.resources.sync_fail_request_too_large
 import app.skerry.ui.generated.resources.sync_fail_network
 import app.skerry.ui.generated.resources.sync_fail_protocol
 import app.skerry.ui.generated.resources.sync_fail_server_error
@@ -20,6 +22,12 @@ class SyncFailureResourceTest {
     fun `throttling and server failure each get their own text`() {
         assertEquals(Res.string.sync_fail_too_many_requests, syncFailureResource(SyncFailureReason.TooManyRequests))
         assertEquals(Res.string.sync_fail_server_error, syncFailureResource(SyncFailureReason.ServerError))
+    }
+
+    @Test
+    fun `local record and server request limits each get their own text`() {
+        assertEquals(Res.string.sync_fail_record_too_large, syncFailureResource(SyncFailureReason.RecordTooLarge))
+        assertEquals(Res.string.sync_fail_request_too_large, syncFailureResource(SyncFailureReason.RequestTooLarge))
     }
 
     @Test

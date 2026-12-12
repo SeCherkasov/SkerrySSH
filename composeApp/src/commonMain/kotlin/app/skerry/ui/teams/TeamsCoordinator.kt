@@ -58,6 +58,7 @@ import app.skerry.shared.snippet.VaultSnippetStore
 enum class TeamsFailure {
     NotConnected, VaultLocked, NoRecipientKey, RecipientKeyChanged, AlreadyInvited, NoSuchAccount,
     KeyMissing, Network, Protocol, Forbidden, VaultUnreadable,
+    RecordTooLarge, RequestTooLarge,
     TooManyRequests, ServerError, AlreadyShared, ScopesUnsupported,
 
     /**
@@ -112,15 +113,17 @@ enum class TeamsFailure {
  * named here too instead of landing in the generic protocol bucket. A null kind (any non-sync
  * exception) is a protocol failure.
  */
-internal fun SyncException.Kind?.toTeamsFailure(): TeamsFailure = when (this) {
+internal fun SyncException.Kind?.toTeamsFailure(status: Int? = null): TeamsFailure = when (this) {
     SyncException.Kind.NETWORK -> TeamsFailure.Network
     SyncException.Kind.UNAUTHORIZED, SyncException.Kind.FORBIDDEN -> TeamsFailure.Forbidden
     SyncException.Kind.NOT_FOUND -> TeamsFailure.NoSuchAccount
     SyncException.Kind.CONFLICT -> TeamsFailure.AlreadyInvited
     SyncException.Kind.TOO_MANY_REQUESTS -> TeamsFailure.TooManyRequests
     SyncException.Kind.SERVER_ERROR -> TeamsFailure.ServerError
-    // GONE is a pairing-code state with no team-level meaning; PROTOCOL and null stay generic.
-    SyncException.Kind.GONE, SyncException.Kind.PROTOCOL, null -> TeamsFailure.Protocol
+    SyncException.Kind.RECORD_TOO_LARGE -> TeamsFailure.RecordTooLarge
+    SyncException.Kind.PROTOCOL -> if (status == 413) TeamsFailure.RequestTooLarge else TeamsFailure.Protocol
+    // GONE is a pairing-code state with no team-level meaning; null stays generic.
+    SyncException.Kind.GONE, null -> TeamsFailure.Protocol
 }
 
 /** A team as the UI sees it: server metadata + local key (the name lives in its vault / envelope). */
@@ -1298,7 +1301,7 @@ private fun TeamsFailure?.keptByTheMember(): Boolean = this != null && this != T
 
 private fun Exception.toFailure(): TeamsFailure =
     if (this is TeamIdentityUnreadableException) TeamsFailure.IdentityKept
-    else (this as? SyncException)?.kind.toTeamsFailure()
+    else (this as? SyncException).let { it?.kind.toTeamsFailure(it?.status) }
 
 /**
  * Runs [block] and hands back what went wrong instead of throwing it — for the steps whose failure

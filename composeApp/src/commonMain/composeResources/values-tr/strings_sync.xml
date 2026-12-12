@@ -93,6 +93,8 @@
     <string name="sync_fail_account_exists">Hesap zaten var</string>
     <string name="sync_fail_pairing_expired">Eşleştirme kodunun süresi doldu</string>
     <string name="sync_fail_network">Sunucuya ulaşılamıyor</string>
+    <string name="sync_fail_record_too_large">Bir kayıt eşitlenemeyecek kadar büyük. İlgili kaydın boyutunu küçültüp tekrar deneyin.</string>
+    <string name="sync_fail_request_too_large">Sunucu yüklemeyi reddetti. Sunucu veya vekil sunucu istek boyutu sınırını ve hesabın depolama kotasını kontrol edin.</string>
     <string name="sync_fail_protocol">Eşitleme protokolü hatası</string>
     <string name="sync_fail_connect">Bağlanılamadı</string>
     <string name="sync_fail_code_malformed">Bu bir eşleştirme koduna benzemiyor</string>

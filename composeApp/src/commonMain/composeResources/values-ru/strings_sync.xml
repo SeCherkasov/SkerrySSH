@@ -105,6 +105,8 @@
     <string name="sync_fail_account_exists">Аккаунт уже существует</string>
     <string name="sync_fail_pairing_expired">Срок действия кода связывания истёк</string>
     <string name="sync_fail_network">Нет связи с сервером</string>
+    <string name="sync_fail_record_too_large">Запись слишком велика для синхронизации. Уменьшите размер отдельной записи и повторите попытку.</string>
+    <string name="sync_fail_request_too_large">Сервер отклонил загрузку. Проверьте ограничение размера запроса на сервере или прокси и квоту хранилища аккаунта.</string>
     <string name="sync_fail_protocol">Ошибка протокола синхронизации</string>
     <string name="sync_fail_connect">Не удалось подключиться</string>
     <string name="sync_fail_code_malformed">Не похоже на код связывания</string>

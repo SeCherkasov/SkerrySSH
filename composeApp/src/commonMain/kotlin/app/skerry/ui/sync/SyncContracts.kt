@@ -327,6 +327,8 @@ enum class SyncFailureReason {
     PairingCodeExpired,
     Network,               // no connection to the server (detail: cause)
     Protocol,              // protocol error (detail: cause)
+    RecordTooLarge,        // one encrypted record exceeds the local upload limit
+    RequestTooLarge,       // server/proxy request limit or storage quota (detail: server message)
     ConnectFailed,         // unexpected connection failure (detail: cause)
     PairingCodeMalformed,  // string doesn't look like a pairing code
     PairingCodeInvalid,
