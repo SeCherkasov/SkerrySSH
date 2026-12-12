@@ -203,6 +203,8 @@ class SyncException(
         NOT_FOUND,
         GONE,
         PROTOCOL,
+        /** A local record cannot fit in a single encoded push. No HTTP request was made for it. */
+        RECORD_TOO_LARGE,
         /**
          * The server refused on purpose (403): registration is closed, the account id is on its
          * blocklist, or the account lacks the right for a team operation. Not retryable, and the

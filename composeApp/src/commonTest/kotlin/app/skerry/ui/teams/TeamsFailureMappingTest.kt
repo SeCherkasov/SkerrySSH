@@ -18,6 +18,13 @@ class TeamsFailureMappingTest {
     }
 
     @Test
+    fun `local oversized record and remote request limit require different corrections`() {
+        assertEquals(TeamsFailure.RecordTooLarge, SyncException.Kind.RECORD_TOO_LARGE.toTeamsFailure())
+        assertEquals(TeamsFailure.RequestTooLarge, SyncException.Kind.PROTOCOL.toTeamsFailure(status = 413))
+        assertEquals(TeamsFailure.Protocol, SyncException.Kind.PROTOCOL.toTeamsFailure(status = 400))
+    }
+
+    @Test
     fun `the existing mappings are unchanged`() {
         assertEquals(TeamsFailure.Network, SyncException.Kind.NETWORK.toTeamsFailure())
         assertEquals(TeamsFailure.Forbidden, SyncException.Kind.UNAUTHORIZED.toTeamsFailure())

@@ -106,6 +106,8 @@
     <string name="sync_fail_account_exists">Account already exists</string>
     <string name="sync_fail_pairing_expired">Pairing code expired</string>
     <string name="sync_fail_network">Can't reach the server</string>
+    <string name="sync_fail_record_too_large">A record is too large to sync. Reduce the size of the individual record and try again.</string>
+    <string name="sync_fail_request_too_large">The server rejected the upload. Check the server or proxy request size limit and the account storage quota.</string>
     <string name="sync_fail_protocol">Sync protocol error</string>
     <string name="sync_fail_connect">Couldn't connect</string>
     <string name="sync_fail_code_malformed">That doesn't look like a pairing code</string>

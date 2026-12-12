@@ -4,7 +4,8 @@ import app.skerry.shared.vault.MergeResult
 import app.skerry.shared.vault.RecordType
 import app.skerry.shared.vault.Vault
 import app.skerry.shared.vault.VaultRecord
-import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * Record types introduced after servers were already deployed in the field. They are pushed in a
@@ -24,6 +25,14 @@ private val TYPES_NEWER_THAN_SOME_SERVERS =
  * is a real one and belongs to the caller — not swallowed as "the server is just old".
  */
 private val OLD_SERVER_REFUSALS = setOf(400, 404)
+
+// Deployed servers share HTTP 413 between quota and request limits, without a machine-readable
+// code. Recognize only their two explicit quota responses. Ambiguous or proxy refusals stop here.
+private fun SyncException.isStorageQuota(): Boolean = status == 413 && when (message) {
+    "account storage quota exceeded (the teams it owns count towards it)",
+    "team space storage quota exceeded" -> true
+    else -> false
+}
 
 /**
  * Where the delta sync cursor (`lastSyncVersion`) is stored, one per [key].
@@ -130,78 +139,94 @@ class SyncEngine(
 
         cursor = drainPull(session, cursor, onMerged)
 
-        // Push local records of allowed types (account-level "what to sync" filter): a disabled
-        // type stays local and never reaches the server. The settings record itself always syncs
-        // (shouldSync), otherwise a disable would never reach other devices. Push-all by type is
-        // simple and correct at current vault sizes; fine-grained dirty tracking is a future optimization.
-        // Device-local records drop out on the same pass: they are excluded by what their payload
-        // holds rather than by their type, so no toggle can put them back (see [DeviceLocalRecords]).
-        val filter = settings()
-        // Snapshot and decision under one hold of the vault: the device-local check has to open
-        // payloads, and an idle auto-lock landing between the listing and the check would leave the
-        // filter unable to read anything at all — with a push in flight carrying what it could not
-        // judge. Holding the vault makes the whole decision atomic against [Vault.lock].
-        val local = vault.transaction {
-            vault.records().filter { filter.shouldSync(it.type, it.id) && !deviceLocal.blocksOutgoing(it) }
+        // A device-local decision opens the payload. Keep it, the settings and the record
+        // snapshot under the same lock, then size and send the ciphertext outside the lock.
+        val context = currentCoroutineContext()
+        val (revision, local) = vault.transaction {
+            val filter = settings()
+            vault.revision to vault.records().filter {
+                context.ensureActive()
+                filter.shouldSync(it.type, it.id) && !deviceLocal.blocksOutgoing(it)
+            }
         }
-        // Types a self-hosted server may not know yet go in a batch of their own: the server
-        // rejects a whole push batch on an unknown type, and losing hosts/keys/settings sync
-        // because a trash snapshot or a trusted CA can't be mirrored would be a far worse trade.
-        // Their rejection is swallowed — those records then stay device-local until the server is
-        // updated, and the next cycle retries (push-all sends them again anyway). One refused type
-        // must not silence the rest of that batch either: see [pushOptional].
         val (recentTypes, records) = local.partition { it.type in TYPES_NEWER_THAN_SOME_SERVERS }
-        var pushed = 0
-        if (records.isNotEmpty()) {
-            client.push(session, records.map { it.toRemote() })
-            pushed += records.size
-        }
-        if (recentTypes.isNotEmpty()) pushed += pushOptional(session, recentTypes)
+        val pushed = pushSnapshot(session, revision, records.pushBatches(), recentTypes.pushBatches())
 
         // Pull again: picks up our own just-pushed records (merge is idempotent) and any remote
         // changes with a serverSeq between the first pull and the push, so the cursor doesn't skip them.
         cursor = drainPull(session, cursor, onMerged)
 
+        context.ensureActive()
+        check(vault.isUnlocked)
         state.setCursor(session.accountId, cursor)
         return SyncOutcome(pulled = pulled, pushed = pushed, cursor = cursor, rejected = rejected, changedTypes = changedTypes.toSet())
     }
 
-    /**
-     * The batch of [TYPES_NEWER_THAN_SOME_SERVERS], pushed whole while the server knows every type in
-     * it and retried one type at a time when it doesn't. The server rejects a whole batch on the
-     * first type it can't name, so a single type this deployment predates would otherwise silence
-     * every other type in the batch — including [RecordType.TEAM_PEER], the pin a seal is held to
-     * (#319), whose absence on a second device fails open. The retry costs one request per type and
-     * only on a server that refused, so nothing changes for a server that is current.
-     */
-    private suspend fun pushOptional(session: SyncSession, records: List<VaultRecord>): Int {
-        if (pushSwallowingOldServer(session, records)) return records.size
+    /** Never keep sending a snapshot across cancellation, lock/unlock or a change to the filter. */
+    private suspend fun checkSnapshot(revision: Long) {
+        currentCoroutineContext().ensureActive()
+        check(vault.isUnlocked && vault.revision == revision) { "Vault changed during sync" }
+    }
+
+    /** Returns the server failure for the batch policy to handle. Cancellation always propagates. */
+    private suspend fun pushRefusal(session: SyncSession, batch: List<RemoteRecord>, revision: Long): SyncException? {
+        checkSnapshot(revision)
+        val refusal = try {
+            // A push response can include a peer's higher cursor. Only drainPull may advance ours.
+            client.push(session, batch)
+            null
+        } catch (e: SyncException) {
+            e
+        }
+        checkSnapshot(revision)
+        return refusal
+    }
+
+    private suspend fun pushSnapshot(
+        session: SyncSession,
+        revision: Long,
+        core: List<List<RemoteRecord>>,
+        optional: List<List<RemoteRecord>>,
+    ): Int {
         var pushed = 0
-        for (ofOneType in records.groupBy { it.type }.values) {
-            if (pushSwallowingOldServer(session, ofOneType)) pushed += ofOneType.size
+        val deferred = mutableListOf<DeferredPush>()
+
+        suspend fun send(batch: List<RemoteRecord>, newer: Boolean, mayDefer: Boolean) {
+            val refusal = pushRefusal(session, batch, revision)
+            when {
+                refusal == null -> pushed += batch.size
+                mayDefer && refusal.isStorageQuota() -> deferred += DeferredPush(batch, newer, pushed, refusal)
+                newer && refusal.status in OLD_SERVER_REFUSALS -> {
+                    // A single unknown type must not strand a supported TEAM_PEER pin (#319).
+                    // Each subset already fits. Never split or retry a single-type refusal.
+                    for (subset in optionalSubsets(batch)) send(subset, newer = true, mayDefer = mayDefer)
+                }
+                else -> throw refusal
+            }
+        }
+
+        for (batch in core) send(batch, newer = false, mayDefer = true)
+        for (batch in optional) send(batch, newer = true, mayDefer = true)
+        // The server checks net growth per PUT. A subsequent shrink can make room for a
+        // previously refused batch. Replay it at most once and only after another PUT succeeded.
+        for (pending in deferred) {
+            if (pushed == pending.pushedBefore) throw pending.refusal
+            send(pending.records, pending.newer, mayDefer = false)
         }
         return pushed
     }
 
-    /** Pushes [records], answering false for the refusal an old server gives a type it doesn't know. */
-    private suspend fun pushSwallowingOldServer(session: SyncSession, records: List<VaultRecord>): Boolean =
-        try {
-            client.push(session, records.map { it.toRemote() })
-            true
-        } catch (e: CancellationException) {
-            // A `runCatching` here caught this too, so a vault auto-lock or a disconnect landing
-            // inside the push left the engine running on a cancelled job through the second pull.
-            throw e
-        } catch (e: SyncException) {
-            // Only the two answers an older server gives to a type it does not know are swallowed.
-            // A 401, a 429, a 5xx or a dropped network say nothing about the record type, and hiding
-            // them made a batch that will never be accepted look exactly like one the server is
-            // merely too old for — so nothing was ever diagnosable.
-            // By status, not kind: PROTOCOL also covers a 413, a redirect, and a reply past the
-            // client's size cap, none of which says anything about the record type.
-            if (e.status !in OLD_SERVER_REFUSALS) throw e
-            false
-        }
+    private fun optionalSubsets(batch: List<RemoteRecord>): Collection<List<RemoteRecord>> {
+        val byType = batch.groupBy { it.type }
+        return if (byType.size == 1) emptyList() else byType.values
+    }
+
+    private class DeferredPush(
+        val records: List<RemoteRecord>,
+        val newer: Boolean,
+        val pushedBefore: Int,
+        val refusal: SyncException,
+    )
 
     /** Pulls delta pages until an empty one (the server pages the delta), merging each page into the vault. */
     private suspend fun drainPull(session: SyncSession, from: Long, onMerged: (MergeResult) -> Unit): Long {
@@ -210,7 +235,10 @@ class SyncEngine(
         // applied (it's a singleton, changes rarely) — not on every page (vault.records()+AEAD is costly).
         var filter = settings()
         while (true) {
+            currentCoroutineContext().ensureActive()
+            check(vault.isUnlocked)
             val page = client.pull(session, cursor)
+            currentCoroutineContext().ensureActive()
             if (page.records.isNotEmpty()) {
                 val incoming = page.records.mapNotNull { it.toVaultRecord() }
                 // Settings records are applied first and unfiltered (they control the filter): on
@@ -240,9 +268,6 @@ class SyncEngine(
             cursor = page.cursor
         }
     }
-
-    private fun VaultRecord.toRemote() =
-        RemoteRecord(id, type.name, version, updatedAt, deviceId, deleted, blob)
 
     /** `null` for an unrecognized server type (skipped; the server validates them, client stays resilient). */
     private fun RemoteRecord.toVaultRecord(): VaultRecord? {

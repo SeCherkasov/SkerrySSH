@@ -1261,7 +1261,8 @@ class SyncCoordinator(
                     SyncException.Kind.UNAUTHORIZED, SyncException.Kind.NOT_FOUND ->
                         AccountPasswordChange.Failed(SyncFailureReason.Unauthorized)
                     SyncException.Kind.NETWORK -> AccountPasswordChange.Failed(SyncFailureReason.Network, e.message)
-                    SyncException.Kind.PROTOCOL -> AccountPasswordChange.Failed(SyncFailureReason.Protocol, e.message)
+                    SyncException.Kind.RECORD_TOO_LARGE -> AccountPasswordChange.Failed(SyncFailureReason.RecordTooLarge, e.message)
+                    SyncException.Kind.PROTOCOL -> AccountPasswordChange.Failed(syncFailure(e).reason, e.message)
                     SyncException.Kind.FORBIDDEN -> AccountPasswordChange.Failed(SyncFailureReason.Rejected, e.message)
                     SyncException.Kind.TOO_MANY_REQUESTS -> AccountPasswordChange.Failed(SyncFailureReason.TooManyRequests)
                     SyncException.Kind.SERVER_ERROR -> AccountPasswordChange.Failed(SyncFailureReason.ServerError, e.message)
@@ -2416,20 +2417,24 @@ class SyncCoordinator(
             attempt.release() // the backstop for a path that neither reported nor handed over
         }
     }
+}
 
-    /** [SyncException] → typed [SyncStatus.Failed] (texts in the UI layer, en+ru). */
-    private fun syncFailure(e: SyncException): SyncStatus.Failed = when (e.kind) {
-        SyncException.Kind.UNAUTHORIZED -> SyncStatus.Failed(SyncFailureReason.Unauthorized)
-        SyncException.Kind.NOT_FOUND -> SyncStatus.Failed(SyncFailureReason.AccountNotFound)
-        SyncException.Kind.CONFLICT -> SyncStatus.Failed(SyncFailureReason.AccountExists)
-        SyncException.Kind.GONE -> SyncStatus.Failed(SyncFailureReason.PairingCodeExpired)
-        SyncException.Kind.NETWORK -> SyncStatus.Failed(SyncFailureReason.Network, e.message)
-        SyncException.Kind.PROTOCOL -> SyncStatus.Failed(SyncFailureReason.Protocol, e.message)
-        // The detail is the server's own sentence — it is the only place the reason exists.
-        SyncException.Kind.FORBIDDEN -> SyncStatus.Failed(SyncFailureReason.Rejected, e.message)
-        SyncException.Kind.TOO_MANY_REQUESTS -> SyncStatus.Failed(SyncFailureReason.TooManyRequests)
-        SyncException.Kind.SERVER_ERROR -> SyncStatus.Failed(SyncFailureReason.ServerError, e.message)
-    }
+/** [SyncException] → typed [SyncStatus.Failed] (texts in the UI layer). */
+internal fun syncFailure(e: SyncException): SyncStatus.Failed = when (e.kind) {
+    SyncException.Kind.UNAUTHORIZED -> SyncStatus.Failed(SyncFailureReason.Unauthorized)
+    SyncException.Kind.NOT_FOUND -> SyncStatus.Failed(SyncFailureReason.AccountNotFound)
+    SyncException.Kind.CONFLICT -> SyncStatus.Failed(SyncFailureReason.AccountExists)
+    SyncException.Kind.GONE -> SyncStatus.Failed(SyncFailureReason.PairingCodeExpired)
+    SyncException.Kind.NETWORK -> SyncStatus.Failed(SyncFailureReason.Network, e.message)
+    SyncException.Kind.RECORD_TOO_LARGE -> SyncStatus.Failed(SyncFailureReason.RecordTooLarge, e.message)
+    SyncException.Kind.PROTOCOL -> SyncStatus.Failed(
+        if (e.status == 413) SyncFailureReason.RequestTooLarge else SyncFailureReason.Protocol,
+        e.message,
+    )
+    // The detail is the server's own sentence — it is the only place the reason exists.
+    SyncException.Kind.FORBIDDEN -> SyncStatus.Failed(SyncFailureReason.Rejected, e.message)
+    SyncException.Kind.TOO_MANY_REQUESTS -> SyncStatus.Failed(SyncFailureReason.TooManyRequests)
+    SyncException.Kind.SERVER_ERROR -> SyncStatus.Failed(SyncFailureReason.ServerError, e.message)
 }
 
 /**

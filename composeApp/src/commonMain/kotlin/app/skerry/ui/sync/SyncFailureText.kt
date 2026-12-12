@@ -11,6 +11,8 @@ import app.skerry.ui.generated.resources.sync_fail_local_vault_corrupted
 import app.skerry.ui.generated.resources.sync_fail_network
 import app.skerry.ui.generated.resources.sync_fail_pairing
 import app.skerry.ui.generated.resources.sync_fail_pairing_expired
+import app.skerry.ui.generated.resources.sync_fail_record_too_large
+import app.skerry.ui.generated.resources.sync_fail_request_too_large
 import app.skerry.ui.generated.resources.sync_fail_protocol
 import app.skerry.ui.generated.resources.sync_fail_reconcile_required
 import app.skerry.ui.generated.resources.sync_fail_registration_refused_signin
@@ -61,6 +63,8 @@ internal fun syncFailureResource(reason: SyncFailureReason): StringResource =
         SyncFailureReason.AccountExists -> Res.string.sync_fail_account_exists
         SyncFailureReason.PairingCodeExpired -> Res.string.sync_fail_pairing_expired
         SyncFailureReason.Network -> Res.string.sync_fail_network
+        SyncFailureReason.RecordTooLarge -> Res.string.sync_fail_record_too_large
+        SyncFailureReason.RequestTooLarge -> Res.string.sync_fail_request_too_large
         SyncFailureReason.Protocol -> Res.string.sync_fail_protocol
         SyncFailureReason.ConnectFailed -> Res.string.sync_fail_connect
         SyncFailureReason.PairingCodeMalformed -> Res.string.sync_fail_code_malformed

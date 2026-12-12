@@ -62,6 +62,8 @@ import app.skerry.ui.design.StatusAnnouncer
 import app.skerry.ui.design.Txt
 import app.skerry.ui.design.VLine
 import app.skerry.ui.design.untrustedLabel
+import app.skerry.ui.generated.resources.sync_fail_record_too_large
+import app.skerry.ui.generated.resources.sync_fail_request_too_large
 import app.skerry.ui.generated.resources.Res
 import app.skerry.ui.generated.resources.rail_team
 import app.skerry.ui.generated.resources.lib_teams_accept
@@ -437,6 +439,8 @@ internal fun teamsFailureText(f: TeamsFailure): String = when (f) {
     TeamsFailure.NoSuchAccount -> stringResource(Res.string.lib_teams_err_no_such_account)
     TeamsFailure.KeyMissing -> stringResource(Res.string.lib_teams_err_key_missing)
     TeamsFailure.Network -> stringResource(Res.string.lib_teams_err_network)
+    TeamsFailure.RecordTooLarge -> stringResource(Res.string.sync_fail_record_too_large)
+    TeamsFailure.RequestTooLarge -> stringResource(Res.string.sync_fail_request_too_large)
     TeamsFailure.Protocol -> stringResource(Res.string.lib_teams_err_protocol)
     TeamsFailure.Forbidden -> stringResource(Res.string.lib_teams_err_forbidden)
     TeamsFailure.VaultUnreadable -> stringResource(Res.string.lib_teams_err_vault_unreadable)
