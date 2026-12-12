@@ -1,0 +1,22 @@
+<resources>
+    <string name="config_title">Bibliothek als TOML</string>
+    <string name="config_hint">Persönliche Hosts, Gruppen, Tunnel, Snippets und Runbooks in sechs Dateien übertragen. Zugangsdaten bleiben im Tresor.</string>
+    <string name="config_plain">Befehle, Notizen und Adressen stehen im Klartext. Prüfen Sie diese vorher auf Geheimnisse. Wählen Sie einen vertrauenswürdigen Ordner ohne frühere Exportdateien.</string>
+    <string name="config_folder">Exportordner wählen</string>
+    <string name="config_export">Exportieren</string>
+    <string name="config_import">Importieren</string>
+    <string name="config_review">Änderungen prüfen</string>
+    <string name="config_counts">Neu %1$d · Geändert %2$d · Entfernt %3$d</string>
+    <string name="config_record">%1$s · %2$s</string>
+    <string name="config_before">Vorher</string>
+    <string name="config_after">Nachher</string>
+    <string name="config_trust">Ich vertraue diesen Änderungen einschließlich Befehlen, Zugangsdatenverwendung, Agent-Weiterleitung und Tunnel-Autostart. Fehlende Einträge werden dauerhaft gelöscht. Änderungen können auf andere Geräte übertragen werden.</string>
+    <string name="config_apply">Übernehmen</string>
+    <string name="config_busy">Dateien werden verarbeitet…</string>
+    <string name="config_saved">Bibliothek exportiert.</string>
+    <string name="config_applied">Bibliothek aktualisiert.</string>
+    <string name="config_same">Keine Änderungen.</string>
+    <string name="config_refresh">Import gespeichert. Öffnen Sie den Tresor erneut, um die Bibliothek zu aktualisieren.</string>
+    <string name="config_invalid">%1$s, Zeile %2$d. Prüfen Sie Format, Verweise und mögliche Geheimnisse im Text.</string>
+    <string name="config_failed">Übertragung fehlgeschlagen. Prüfen Sie Ordner und Tresor und versuchen Sie es erneut.</string>
+</resources>

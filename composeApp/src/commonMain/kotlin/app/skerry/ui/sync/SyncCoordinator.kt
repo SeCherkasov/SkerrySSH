@@ -108,10 +108,19 @@ class SyncCoordinator(
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
 
     private val uiCatalogs = app.skerry.ui.vault.VaultCatalogReloader(vault, emptyList())
-    private val catalogRefresh = SyncedCatalogRefresh(vault) { types ->
+    private val catalogRefresh = SyncedCatalogRefresh(vault, ::publishCatalogs)
+
+    private suspend fun publishCatalogs(types: Set<RecordType>) {
         if (RecordType.SETTINGS in types) refreshSyncSettings()
         onSynced(types)
         if (uiCatalogs.hasCatalogs) uiCatalogs.reload(types)
+    }
+
+    /** Publish a local import through the same managers and group projections as a pull. */
+    internal suspend fun reloadLibrary() {
+        val types = setOf(RecordType.HOST, RecordType.GROUP, RecordType.TUNNEL, RecordType.SNIPPET,
+            RecordType.RUNBOOK, RecordType.LIBRARY_ORDER)
+        publishCatalogs(types)
     }
 
     /** Status is conflated; UI projections must stay inside the reliable refresh-debt boundary. */

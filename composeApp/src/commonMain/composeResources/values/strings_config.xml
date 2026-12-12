@@ -1,0 +1,22 @@
+<resources>
+    <string name="config_title">Library as TOML</string>
+    <string name="config_hint">Transfer personal hosts, groups, tunnels, snippets and runbooks in six files. Credentials stay in the vault.</string>
+    <string name="config_plain">Commands, notes and addresses will be readable in plain text. Check them for secrets first. Choose a trusted folder without existing snapshot files.</string>
+    <string name="config_folder">Choose export folder</string>
+    <string name="config_export">Export</string>
+    <string name="config_import">Import</string>
+    <string name="config_review">Review changes</string>
+    <string name="config_counts">Added %1$d · Changed %2$d · Removed %3$d</string>
+    <string name="config_record">%1$s · %2$s</string>
+    <string name="config_before">Before</string>
+    <string name="config_after">After</string>
+    <string name="config_trust">I trust these changes, including commands, credential use, agent forwarding and tunnel autostart. Missing entries will be deleted permanently. Changes may sync to other devices.</string>
+    <string name="config_apply">Apply</string>
+    <string name="config_busy">Processing files…</string>
+    <string name="config_saved">Library exported.</string>
+    <string name="config_applied">Library updated.</string>
+    <string name="config_same">No changes.</string>
+    <string name="config_refresh">Import saved. Reopen the vault to refresh the library.</string>
+    <string name="config_invalid">%1$s, line %2$d. Check the format, references and possible embedded secrets.</string>
+    <string name="config_failed">Could not complete the transfer. Check the folder and vault, then try again.</string>
+</resources>

@@ -1,0 +1,22 @@
+<resources>
+    <string name="config_title">TOML kitaplığı</string>
+    <string name="config_hint">Kişisel sunucular, gruplar, tüneller, kod parçaları ve çalıştırma kitapları altı dosyada taşınır. Kimlik bilgileri kasada kalır.</string>
+    <string name="config_plain">Komutlar, notlar ve adresler düz metin olarak kaydedilir. Önce gizli bilgi içermediklerini kontrol edin. Önceki aktarım dosyalarının bulunmadığı güvenilir bir klasör seçin.</string>
+    <string name="config_folder">Dışa aktarma klasörünü seç</string>
+    <string name="config_export">Dışa aktar</string>
+    <string name="config_import">İçe aktar</string>
+    <string name="config_review">Değişiklikleri incele</string>
+    <string name="config_counts">Eklenen %1$d · Değişen %2$d · Silinen %3$d</string>
+    <string name="config_record">%1$s · %2$s</string>
+    <string name="config_before">Önce</string>
+    <string name="config_after">Sonra</string>
+    <string name="config_trust">Komutlar, kimlik bilgisi kullanımı, aracı yönlendirme ve tünellerin otomatik başlatılması dahil bu değişikliklere güveniyorum. Eksik kayıtlar kalıcı olarak silinir. Değişiklikler diğer cihazlarla eşitlenebilir.</string>
+    <string name="config_apply">Uygula</string>
+    <string name="config_busy">Dosyalar işleniyor…</string>
+    <string name="config_saved">Kitaplık dışa aktarıldı.</string>
+    <string name="config_applied">Kitaplık güncellendi.</string>
+    <string name="config_same">Değişiklik yok.</string>
+    <string name="config_refresh">İçe aktarma kaydedildi. Kitaplığı yenilemek için kasayı yeniden açın.</string>
+    <string name="config_invalid">%1$s, satır %2$d. Biçimi, başvuruları ve olası gizli bilgileri kontrol edin.</string>
+    <string name="config_failed">Aktarım tamamlanamadı. Klasörü ve kasayı kontrol edip tekrar deneyin.</string>
+</resources>

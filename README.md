@@ -31,7 +31,7 @@ Local use requires no account. Device synchronization is optional and uses a sel
 | **SFTP** | Dual-pane file manager, file editor and transfer queue. |
 | **Tunnels** | Local, remote and SOCKS forwarding with saved configurations. |
 | **Remote desktops** | VNC and RDP with clipboard exchange. |
-| **Operations** | Host metrics, alerts, Docker/Kubernetes shells, snippets and runbooks. |
+| **Operations** | Host metrics, alerts, Docker/Kubernetes shells, snippets, runbooks and [TOML library import and export](docs/library-config.md). |
 | **Production guard** | Confirmation of risky commands on hosts tagged `prod`. |
 | **Collaboration** | Encrypted sharing of hosts, snippets and runbooks; live terminal sharing. |
 

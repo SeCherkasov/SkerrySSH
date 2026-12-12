@@ -68,7 +68,7 @@ internal class FakeVault : Vault {
 
     override fun openPayload(id: String): ByteArray? {
         if (transactionDepth == 0) readsOutsideTransaction++
-        return if (id in unreadable) null else entries[id]?.takeIf { !it.record.deleted }?.payload
+        return if (id in unreadable) null else entries[id]?.takeIf { !it.record.deleted }?.payload?.copyOf()
     }
 
     override fun put(id: String, type: RecordType, payload: ByteArray) = putAtLeast(id, type, payload, minVersion = 0L)

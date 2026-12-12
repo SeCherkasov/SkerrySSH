@@ -1,0 +1,22 @@
+<resources>
+    <string name="config_title">TOML 配置库</string>
+    <string name="config_hint">用六个文件传输个人主机、分组、隧道、代码片段和运行手册。凭据保留在保险库中。</string>
+    <string name="config_plain">命令、备注及地址将以明文保存。请先检查是否包含机密信息，并选择没有旧配置文件的可信文件夹。</string>
+    <string name="config_folder">选择导出文件夹</string>
+    <string name="config_export">导出</string>
+    <string name="config_import">导入</string>
+    <string name="config_review">检查更改</string>
+    <string name="config_counts">新增 %1$d · 更改 %2$d · 删除 %3$d</string>
+    <string name="config_record">%1$s · %2$s</string>
+    <string name="config_before">更改前</string>
+    <string name="config_after">更改后</string>
+    <string name="config_trust">我信任这些更改，包括命令、凭据使用、代理转发和隧道自动启动。缺失的条目将被永久删除。更改可能会同步到其他设备。</string>
+    <string name="config_apply">应用</string>
+    <string name="config_busy">正在处理文件…</string>
+    <string name="config_saved">配置库已导出。</string>
+    <string name="config_applied">配置库已更新。</string>
+    <string name="config_same">没有更改。</string>
+    <string name="config_refresh">导入已保存。请重新打开保险库以刷新配置库。</string>
+    <string name="config_invalid">%1$s，第 %2$d 行。请检查格式、引用及可能包含的机密信息。</string>
+    <string name="config_failed">无法完成传输。请检查文件夹和保险库，然后重试。</string>
+</resources>

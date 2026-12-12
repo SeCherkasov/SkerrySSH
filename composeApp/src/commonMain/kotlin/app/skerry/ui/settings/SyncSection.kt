@@ -93,6 +93,7 @@ internal fun SyncSection(state: DesktopDesignState) {
         HLine()
     } else {
         LiveSyncSection(sync, state)
+        app.skerry.ui.config.ConfigPanel(sync)
     }
 }
 
