@@ -385,6 +385,7 @@ fun TerminalScreen(
     // waits for a tap. The find bar owns the keyboard while it is open, and only the focused pane
     // of a split may hold it — that is how the keyboard follows the ⌘/Ctrl+Shift+arrow chord.
     val searchOpen = state.search.query != null
+    val funnelAvailable = imeInput && !closed && !searchOpen
     // The mobile-only chrome branches (tap-to-type, selection handles, phone find-bar layout) key
     // on this, not on [imeInput]: the desktop now runs the same funnel path without growing the
     // phone's touch chrome.
@@ -994,7 +995,7 @@ fun TerminalScreen(
       // couple of rows. Nothing scrollable wraps this Box, so taking focus moves nothing.
       // Single definition the focus report and the typed-copy guard below both read: the funnel is
       // composed on the desktop IME path while the session is live and the find bar is closed.
-      val funnelComposed = imeInput && !isSoftKeyboardPlatform && !closed && !searchOpen
+      val funnelComposed = funnelAvailable && !isSoftKeyboardPlatform
       Box(
           Modifier
               .fillMaxSize()
@@ -1361,16 +1362,15 @@ fun TerminalScreen(
                     }
                 }
             }
-            .pointerInput(state, metrics) {
+            .pointerInput(state, metrics, funnelAvailable) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     textToolbar.hide()
                     if (down.type == PointerType.Mouse) {
-                        // Desktop IME: the focused field is the funnel — send the mouse press there.
-                        // The searchOpen guard matters: with the find bar open the funnel is not
-                        // composed, and requestFocus on its detached requester would restore focus
-                        // to nothing (the pane keeps it instead, like the pre-IME code did).
-                        if (imeInput && !isSoftKeyboardPlatform && !searchOpen) imeFocusRequester.requestFocus()
+                        // This handler restarts when the funnel mounts or unmounts: a click after
+                        // Find opens or the session closes must focus the grid, rather than request
+                        // focus through the field's detached requester.
+                        if (funnelAvailable && !isSoftKeyboardPlatform) imeFocusRequester.requestFocus()
                         else focusRequester.requestFocus()
                         val mods = currentEvent.keyboardModifiers
                         val shift = mods.isShiftPressed
@@ -1476,7 +1476,7 @@ fun TerminalScreen(
                                 state.extendSelection(posAt(change.position.x, change.position.y))
                             }
                             if (state.selection?.isEmpty != false) state.clearSelection() else { showCopyMenu(); publishPrimary() }
-                        } else if (touchInput) {
+                        } else if (touchInput && funnelAvailable) {
                             // Not a long press: if the finger is already released — it's a tap, raise the
                             // keyboard; if still on screen (scrolling took the gesture) — leave it.
                             val released = currentEvent.changes.none { it.id == down.id && it.pressed }
@@ -1492,7 +1492,7 @@ fun TerminalScreen(
       // Touch input: an invisible field captures soft-keyboard characters ([ImeFunnelField]), holding
       // no text of its own. Stood down while the search panel is open: two fields fighting over the
       // soft keyboard would send the query into the PTY.
-      if (imeInput && !closed && !searchOpen) {
+      if (funnelAvailable) {
           ImeFunnelField(
               name = stringResource(Res.string.term_keyboard_input),
               modifier = Modifier.focusRequester(imeFocusRequester),

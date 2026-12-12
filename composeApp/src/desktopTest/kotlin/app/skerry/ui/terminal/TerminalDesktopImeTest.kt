@@ -5,6 +5,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasSetTextAction
@@ -28,6 +32,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import java.awt.Canvas
+import java.awt.event.InputEvent
+import java.awt.event.KeyEvent as AwtKeyEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -41,7 +48,7 @@ import kotlin.test.assertEquals
  * it focused, and the special keys still map through the grid while the invisible field holds
  * focus. They go red as long as the desktop has no IME path at all.
  */
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, androidx.compose.ui.InternalComposeUiApi::class)
 class TerminalDesktopImeTest {
 
     /**
@@ -92,9 +99,40 @@ class TerminalDesktopImeTest {
         assertEquals(1, letters, "the letter reached the channel more than once: ${FakeShellInput.all()}")
     }
 
+    /** AWT sends KEY_TYPED separately from KEY_PRESSED, including for Alt chords. */
+    @Test
+    fun pairedPressAndTypedEventsReachSessionExactlyOnce() = withDesktopTerminal { session ->
+        onNode(hasSetTextAction()).assertIsFocused()
+        for (alt in listOf(false, true)) {
+            runOnIdle {
+                val scene = (this as SkikoComposeUiTest).scene
+                scene.sendKeyEvent(KeyEvent(Key.A, KeyEventType.KeyDown, codePoint = 'a'.code, isAltPressed = alt))
+                scene.sendKeyEvent(KeyEvent(
+                    Key.A, KeyEventType.Unknown, codePoint = 'a'.code, isAltPressed = alt,
+                    nativeEvent = AwtKeyEvent(
+                        Canvas(), AwtKeyEvent.KEY_TYPED, 0,
+                        if (alt) InputEvent.ALT_DOWN_MASK else 0,
+                        AwtKeyEvent.VK_UNDEFINED, 'a',
+                    ),
+                ))
+                scene.sendKeyEvent(KeyEvent(Key.A, KeyEventType.KeyUp, codePoint = 'a'.code, isAltPressed = alt))
+            }
+        }
+        waitForIdle()
+        assertEquals("a\u001ba", session.sent())
+    }
+
     /** The keyboard claim keeps the funnel focused on the desktop, and a commit lands exactly once. */
     @Test
-    fun `the desktop claim keeps the IME field focused and its commit reaches the PTY once`() = runComposeUiTest {
+    fun `the desktop claim keeps the IME field focused and its commit reaches the PTY once`() = withDesktopTerminal { session ->
+        val funnel = onNode(hasSetTextAction())
+        funnel.assertIsFocused()
+        funnel.performTextInput(CJK)
+        waitForIdle()
+        assertEquals(CJK, session.sent(), "the committed text never reached the PTY exactly once")
+    }
+
+    private fun withDesktopTerminal(body: ComposeUiTest.(SilentSession) -> Unit) = runComposeUiTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val session = SilentSession()
@@ -113,12 +151,7 @@ class TerminalDesktopImeTest {
                 }
             }
 
-            val funnel = onNode(hasSetTextAction())
-            funnel.assertIsFocused()
-            funnel.performTextInput(CJK)
-            waitForIdle()
-
-            assertEquals(CJK, session.sent(), "the committed text never reached the PTY exactly once")
+            body(session)
         } finally {
             scope.cancel()
         }

@@ -13,6 +13,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.copyText
+import androidx.compose.ui.semantics.cutText
+import androidx.compose.ui.semantics.editableText
+import androidx.compose.ui.semantics.getTextLayoutResult
+import androidx.compose.ui.semantics.inputText
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.textSelectionRange
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
@@ -95,9 +103,8 @@ internal expect fun Any.compositionRangeOrNull(): TextRange?
  * the text the edit produced: `null` while composing — the edit is a preedit fragment ("n", "ni",
  * …) that must not reach the PTY — and otherwise the text the edit added against the resting
  * anchors, exactly what the commit meant however much preedit the earlier silent edits left in
- * the buffer. Extracted because a real live composition cannot be produced through the public
- * test API; the ImeFunnelCompositionTest suite pins this contract and the reflection contract
- * separately.
+ * the buffer. ImeFunnelCompositionTest pins this pure contract and the reflection accessor;
+ * ImeFunnelPreeditTest sends composing edits through the actual field's platform input request.
  */
 internal fun funnelEmission(composing: Boolean, bufferText: String): String? {
     if (composing) return null
@@ -110,11 +117,10 @@ internal fun funnelEmission(composing: Boolean, bufferText: String): String? {
  *
  * What the keyboard types never becomes the field's value: an [InputTransformation] is handed the
  * edited buffer synchronously, reads the difference from the anchors as bytes for the session, and
- * restores the resting state in place. The field is at [FUNNEL_TEXT] before the edit and after it,
- * so what an accessibility service can read out of `EditableText` is six zero-width spaces — on a
- * login prompt the alternative is a password. Composing text (preedit) passes through untouched
- * while the input method is deciding on it, and the commit replaces it; see the transformation
- * below.
+ * restores the resting state in place. Composing text (preedit) stays in the buffer while the
+ * input method decides and the commit replaces it. Semantics always expose only [FUNNEL_TEXT],
+ * including during composition: at a login prompt the preedit may contain a password. Text layout
+ * and clipboard semantics cannot extract the private buffer either.
  *
  * Synchronously is the whole point. The `TextFieldValue` overload this used to be built on carried
  * its reset through a recomposition, so edits the keyboard delivered inside one frame were read
@@ -176,6 +182,16 @@ internal fun ImeFunnelField(
     BasicTextField(
         state = state,
         modifier = Modifier.size(1.dp).fieldName(name)
+            .semantics {
+                // Override Foundation's text properties on the field itself, including its
+                // unmerged semantics. The IME still receives the real composing buffer.
+                inputText = AnnotatedString(FUNNEL_TEXT)
+                editableText = AnnotatedString(FUNNEL_TEXT)
+                textSelectionRange = TextRange(FUNNEL_TEXT.length)
+                getTextLayoutResult { false }
+                copyText { false }
+                cutText { false }
+            }
             .onFocusChanged { focus ->
                 // Losing focus interrupts a composition without a commit event: foundation's
                 // blur-time commitComposition() travels the early-return path that skips every

@@ -13,9 +13,8 @@ import kotlin.test.assertNull
  * the real edit buffer — the guard's whole job is reading foundation's internal composition range
  * off the buffer's JVM surface, so a shape-only fake can go green while the guard is dead. The
  * emission contract pins what an edit tells the session: a composing edit stays silent, a commit
- * emits exactly the committed text against the resting anchors. A live composition range itself
- * cannot be produced through the public test API (foundation keeps it internal), so the true
- * end-to-end preedit flow is covered on the live platform, not here.
+ * emits exactly the committed text against the resting anchors. ImeFunnelPreeditTest covers live
+ * composition and semantics on the actual field through its platform input request.
  */
 class ImeFunnelCompositionTest {
 
