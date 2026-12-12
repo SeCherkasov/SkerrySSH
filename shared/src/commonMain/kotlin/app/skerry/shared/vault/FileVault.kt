@@ -189,7 +189,8 @@ class FileVault(
         val newMaster = crypto.deriveMasterKey(password, newSalt)
         val newWrapped = crypto.wrapDataKey(newMaster, key)
         newMaster.bytes.fill(0)
-        val newMeta = VaultMeta(FORMAT_VERSION, newSalt, newWrapped, keyCheckFor(key))
+        val versions = if (key === dataKey) session().compactedLibrary else null
+        val newMeta = VaultMeta(FORMAT_VERSION, newSalt, newWrapped, keyCheckFor(key), versions)
         writeFile(newMeta, records.toList())
         meta = newMeta
     }
@@ -213,6 +214,7 @@ class FileVault(
             record.copy(version = version, updatedAt = at, deviceId = deviceId, blob = blob)
         }
         val rekeyedMeta = currentMeta.copy(keyCheck = keyCheckFor(newKey))
+            .withVersions(currentMeta.libraryVersions(crypto, oldKey), crypto, newKey)
         writeFile(rekeyedMeta, rekeyed) // commit after persist — a failed write leaves fields untouched
         meta = rekeyedMeta
         replaceRecords(rekeyed)
@@ -256,6 +258,7 @@ class FileVault(
     override fun mergeRemote(remote: List<VaultRecord>): MergeResult = synchronized(lock) {
         val key = requireUnlocked()
         val currentMeta = session()
+        val versions = currentMeta.libraryVersions(crypto, key)
         val working = records.toMutableList()
         val positions = records.positions.toMutableMap()
         val applied = mutableListOf<VaultRecord>()
@@ -268,6 +271,8 @@ class FileVault(
                 continue
             }
             if (!outranks(local, r)) continue
+            // An authentic pre-deletion ciphertext is still stale after local compaction.
+            if (versions[r.id]?.supersedes(r) == true) continue
             // Trial-decrypt before storing: the AAD binds the metadata the record claims, so a
             // compromised server can't roll a record back by replaying an old genuine ciphertext
             // with a bumped version, forge a tombstone from a live blob, or replace a readable
@@ -284,7 +289,7 @@ class FileVault(
             applied += r
         }
         if (applied.isNotEmpty()) {
-            commit(currentMeta, working)
+            commitWithVersions(working, versions, applied.map { it.id })
         }
         MergeResult(applied, rejected)
     }
@@ -335,7 +340,9 @@ class FileVault(
         val key = requireUnlocked()
         if (writes.isEmpty()) return@synchronized
         val currentMeta = session()
-        commit(currentMeta, records.sealWrites(writes, crypto, key, deviceId, now))
+        val versions = currentMeta.libraryVersions(crypto, key)
+        val updated = records.sealWrites(writes, deviceId, now, versions) { payload, aad -> crypto.seal(key, payload, aad) }
+        commitWithVersions(updated, versions, writes.map { it.id })
         _localChanges.tryEmit(Unit)
     }
 
@@ -395,9 +402,9 @@ class FileVault(
         val drop = ids.toHashSet()
         // Only removes TOMBSTONES from the list: a live (newer, not-yet-pushed) record with the same
         // id is kept — the next push will carry it, or unpushed data would be lost.
-        val updated = records.filterNot { it.id in drop && it.deleted }
+        val (removed, updated) = records.partition { it.id in drop && it.deleted }
         if (updated.size == records.size) return@synchronized // nothing to compact — leave the file untouched
-        commit(currentMeta, updated)
+        commit(currentMeta.rememberDeletions(removed, crypto, requireUnlocked()), updated)
     }
 
     override fun clearRecords(types: Set<RecordType>, keep: (VaultRecord) -> Boolean): Unit = synchronized(lock) {
@@ -467,9 +474,22 @@ class FileVault(
     /** [meta] of the open session; throws if the "unlocked ⇒ meta present" invariant is broken. */
     private fun session(): VaultMeta = meta ?: error("unlocked vault has no metadata")
 
+    // A newer record carries its own counter. Retire the local floor in the same disk write.
+    private fun commitWithVersions(
+        updated: List<VaultRecord>,
+        versions: Map<String, LibraryVersion>,
+        written: List<String>,
+    ) {
+        val current = session()
+        val next = if (written.none { it in versions }) current
+        else current.withVersions(versions - written, crypto, requireUnlocked())
+        commit(next, updated)
+    }
+
     /** Persist-then-commit: atomically write the snapshot and update the record cache only after success. */
     private fun commit(meta: VaultMeta, updated: List<VaultRecord>) {
         writeFile(meta, updated) // on failure the cache is untouched
+        this.meta = meta
         replaceRecords(updated)
     }
 

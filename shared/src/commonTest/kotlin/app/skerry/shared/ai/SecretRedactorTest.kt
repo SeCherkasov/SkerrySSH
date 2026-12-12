@@ -8,6 +8,17 @@ import kotlin.test.assertTrue
 class SecretRedactorTest {
 
     @Test
+    fun nearLimitRepeatedKeywordsAreScannedWithoutBacktracking() {
+        val repeated = "password".repeat(125_000)
+        assertFalse(SecretRedactor.containsExplicitSecret(repeated))
+        assertTrue(SecretRedactor.containsExplicitSecret("$repeated=oops"))
+        assertTrue(SecretRedactor.containsExplicitSecret("https://user:pass@example.com"))
+        assertTrue(SecretRedactor.containsExplicitSecret("Authorization: Bearer abc"))
+        assertTrue(SecretRedactor.containsExplicitSecret("DB_PASSWORD=\${{vault:db}}oops"))
+        assertFalse(SecretRedactor.containsExplicitSecret("DB_PASSWORD=\"\${{vault:db}}\" echo"))
+    }
+
+    @Test
     fun `masks keyed password while keeping the key visible`() {
         val out = SecretRedactor.redact("run with password=hunter2 please")
         assertFalse(out.contains("hunter2"))

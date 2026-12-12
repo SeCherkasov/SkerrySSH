@@ -34,6 +34,46 @@ object SecretRedactor {
     // Long "high-entropy" strings (hex/base64/JWT) — likely tokens.
     private val LONG_TOKEN = Regex("\\b[A-Za-z0-9+/_-]{32,}={0,2}\\b")
 
+    /** Explicit markers only. High-entropy matches include ordinary record UUIDs. */
+    internal fun containsExplicitSecret(text: String): Boolean {
+        if (text.contains("PRIVATE KEY-----", ignoreCase = true) || USER_INFO.containsMatchIn(text)) return true
+        // Scan disjoint words once. KEYED's overlapping wildcards are unsafe on untrusted files.
+        for (match in WORD.findAll(text)) {
+            val word = match.value
+            val end = match.range.last + 1
+            val separator = text.skipSpace(end)
+            if (separator == text.length) continue
+            if (word.equals("bearer", ignoreCase = true) && separator > end && !isVaultValue(text, separator)) return true
+            if (text[separator] !in ":=" || !SECRET_NAME.containsMatchIn(word)) continue
+            val value = text.skipSpace(separator + 1)
+            if (value < text.length && !isVaultValue(text, value)) return true
+        }
+        return false
+    }
+
+    private fun String.skipSpace(start: Int): Int {
+        var index = start
+        while (index < length && this[index].isWhitespace()) index++
+        return index
+    }
+
+    private fun isVaultValue(text: String, start: Int): Boolean {
+        val quote = text[start].takeIf { it == '"' || it == '\'' }
+        val value = if (quote == null) start else start + 1
+        val match = VAULT_VALUE.matchAt(text, value) ?: return false
+        var end = match.range.last + 1
+        if (quote != null) {
+            if (text.getOrNull(end) != quote) return false
+            end++
+        }
+        return end == text.length || text[end].isWhitespace()
+    }
+
+    private val WORD = Regex("""[\w.-]+""")
+    private val SECRET_NAME = Regex("""(?i)password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|auth""")
+    private val VAULT_VALUE = Regex("""\$\{\{vault:[^{}\r\n]+\}\}""")
+    private val USER_INFO = Regex("""://[^/@\s:]+:[^/@\s]+@""")
+
     fun redact(text: String): String {
         var out = PEM.replace(text, MASK)
         out = BEARER.replace(out, MASK)

@@ -119,6 +119,7 @@ fun MobileSyncScreen(state: MobileDesignState) {
                 SyncStatusNotice("cloud_off", Skerry.colors.faint, stringResource(Res.string.sync_unavailable_title), stringResource(Res.string.sync_unavailable_subtitle))
             } else {
                 SyncBody(sync)
+                app.skerry.ui.config.ConfigPanel(sync)
             }
             Spacer(Modifier.height(40.dp))
         }

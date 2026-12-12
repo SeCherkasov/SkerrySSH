@@ -1,0 +1,23 @@
+<resources>
+    <string name="config_title">Библиотека в TOML</string>
+    <string name="config_hint">Перенос личных хостов, групп, туннелей, сниппетов и сценариев в шести файлах. Учётные данные остаются в хранилище.</string>
+    <string name="config_plain">Команды, заметки и адреса сохранятся открытым текстом. Сначала проверьте, нет ли в них секретов. Выберите доверенную папку без файлов предыдущего экспорта.</string>
+    <string name="config_folder">Выбрать папку экспорта</string>
+    <string name="config_export">Экспорт</string>
+    <string name="config_import">Импорт</string>
+    <string name="config_review">Проверка изменений</string>
+    <string name="config_counts">Добавлено %1$d · Изменено %2$d · Удалено %3$d</string>
+    <string name="config_record">%1$s · %2$s</string>
+    <string name="config_before">Было</string>
+    <string name="config_after">Станет</string>
+    <string name="config_trust">Я доверяю этим изменениям, включая команды, использование ключей и паролей, проброс агента и автозапуск туннелей. Отсутствующие записи удалятся безвозвратно. Изменения могут попасть на другие устройства через синхронизацию.</string>
+    <string name="config_apply">Применить</string>
+    <string name="config_busy">Обработка файлов…</string>
+    <string name="config_saved">Библиотека экспортирована.</string>
+    <string name="config_applied">Библиотека обновлена.</string>
+    <string name="config_same">Изменений нет.</string>
+    <string name="config_stale">Хранилище изменилось во время проверки. Импортируйте папку заново и проверьте новые изменения перед применением.</string>
+    <string name="config_refresh">Импорт сохранён. Откройте хранилище заново для обновления библиотеки.</string>
+    <string name="config_invalid">%1$s, строка %2$d. Проверьте формат, ссылки и возможные секреты в тексте.</string>
+    <string name="config_failed">Не удалось завершить перенос. Проверьте папку и хранилище и повторите попытку.</string>
+</resources>

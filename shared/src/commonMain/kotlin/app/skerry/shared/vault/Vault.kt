@@ -216,12 +216,12 @@ interface Vault {
     fun put(id: String, type: RecordType, payload: ByteArray)
 
     /**
-     * Ordered upserts; repeated ids bump versions in order. FileVault persists the entire batch
+     * Ordered upserts and tombstones; repeated ids bump versions in order. FileVault persists the entire batch
      * once, all-or-nothing, and emits one local-change signal only after success. Payloads remain
-     * caller-owned. The default supports non-persistent fakes via their ordinary puts.
+     * caller-owned. The default supports non-persistent fakes via ordinary puts and removes.
      */
     fun putAll(writes: List<VaultWrite>): Unit = transaction {
-        writes.forEach { put(it.id, it.type, it.payload) }
+        writes.forEach { if (it.deleted) remove(it.id) else put(it.id, it.type, it.payload) }
     }
 
     /**
