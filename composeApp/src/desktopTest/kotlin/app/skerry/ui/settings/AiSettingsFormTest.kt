@@ -2,6 +2,7 @@ package app.skerry.ui.settings
 
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -9,6 +10,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import app.skerry.ui.app.SettingsTab
 import app.skerry.ui.app.UiTags
+import app.skerry.ui.desktop.checkAiEndpointWarnings
 import app.skerry.ui.desktop.onField
 import app.skerry.ui.desktop.runDesktopShell
 import app.skerry.ui.desktop.string
@@ -28,6 +30,21 @@ import kotlin.test.assertEquals
  */
 @OptIn(ExperimentalTestApi::class)
 class AiSettingsFormTest {
+
+    @Test
+    fun `endpoint edits update warnings immediately and closing discards edits`() = runDesktopShell { shell ->
+        val saved = shell.ai.settings
+        openAiSettings()
+        checkAiEndpointWarnings()
+        onField(Res.string.settings_ai_field_endpoint).performTextReplacement(HTTP_ENDPOINT)
+        onField(Res.string.settings_ai_field_api_key).performTextReplacement(KEY)
+        onNodeWithTag(UiTags.SETTINGS_CLOSE).performClick()
+        waitForIdle()
+        assertEquals(saved, shell.ai.settings)
+        openAiSettings()
+        onField(Res.string.settings_ai_field_endpoint).assertTextEquals(saved.baseUrl)
+        assertEquals(saved, shell.ai.settings)
+    }
 
     /**
      * Save is the assertion: an API key typed into a field that reaches nothing is a key the user

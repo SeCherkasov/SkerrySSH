@@ -16,8 +16,8 @@
 
   Residual risk (documented, not eliminated by this file): over plain http:// a network MITM can
   read JWTs/metadata and hijack a session; a local AI endpoint sent secrets is likewise exposed.
-  The in-app UI is the real backstop here — it warns on every http:// URL (sync setup, pairing
-  join, AI endpoint) — and SECURITY.md § "Transport" spells out the trade-off. Whoever sets up
+  The in-app UI is the real backstop here — it warns on HTTP in sync setup and pairing. AI
+  setup exempts loopback endpoints. SECURITY.md § "Transport" spells out the trade-off. Whoever sets up
   HTTPS just points at https:// and gets encrypted transport with no config change.
 -->
 <network-security-config>

@@ -50,7 +50,7 @@ fun isInsecureAiEndpoint(url: String): Boolean {
     // answering "safe" for what could not be parsed would hide exactly the case worth warning about.
     if (scheme == "https") return false
     if (scheme != "http") return true
-    return hostOf(u.removePrefix("$scheme://")).lowercase() !in LOOPBACK_HOSTS
+    return hostOf(u.substringAfter("://")).lowercase() !in LOOPBACK_HOSTS
 }
 
 /**

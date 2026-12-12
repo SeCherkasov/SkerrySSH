@@ -9,6 +9,21 @@ import kotlin.test.assertTrue
 class PairingPayloadTest {
 
     @Test
+    fun `pairing warns on loopback HTTP but rejects unsupported scheme spelling`() {
+        listOf("http://localhost/base", "http://127.0.0.1:8080/base", "http://[::1]/base").forEach { url ->
+            val payload = PairingPayload(url, "code", ByteArray(32) { 1 })
+            assertEquals(payload, PairingPayload.decode(payload.encode()), url)
+            assertTrue(PairingPayload.isInsecureServerUrl(payload.encode()), url)
+        }
+        // Pairing deliberately validates before any claim; unsupported casing is not accepted.
+        listOf("HTTP://localhost/base", "HTTPS://localhost/base").forEach { url ->
+            val raw = PairingPayload(url, "code", ByteArray(32) { 1 }).encode()
+            assertNull(PairingPayload.decode(raw), url)
+            assertFalse(PairingPayload.isInsecureServerUrl(raw), url)
+        }
+    }
+
+    @Test
     fun `flags an http server url as insecure`() {
         val http = PairingPayload("http://192.168.1.5:8080", "code", ByteArray(32) { 1 }).encode()
         assertTrue(PairingPayload.isInsecureServerUrl(http))
