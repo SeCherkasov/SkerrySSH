@@ -16,6 +16,7 @@
     <string name="config_saved">Library exported.</string>
     <string name="config_applied">Library updated.</string>
     <string name="config_same">No changes.</string>
+    <string name="config_stale">The vault changed during review. Import the folder again and review the new changes before applying.</string>
     <string name="config_refresh">Import saved. Reopen the vault to refresh the library.</string>
     <string name="config_invalid">%1$s, line %2$d. Check the format, references and possible embedded secrets.</string>
     <string name="config_failed">Could not complete the transfer. Check the folder and vault, then try again.</string>

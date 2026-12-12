@@ -23,6 +23,7 @@ internal data class VaultMeta(
     val salt: ByteArray,
     val wrappedDataKey: ByteArray,
     val keyCheck: ByteArray? = null,
+    val compactedLibrary: ByteArray? = null,
 )
 
 /** Root of the vault file: [VaultMeta] + encrypted records. */

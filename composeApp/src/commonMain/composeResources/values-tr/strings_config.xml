@@ -16,6 +16,7 @@
     <string name="config_saved">Kitaplık dışa aktarıldı.</string>
     <string name="config_applied">Kitaplık güncellendi.</string>
     <string name="config_same">Değişiklik yok.</string>
+    <string name="config_stale">İnceleme sırasında kasa değişti. Klasörü yeniden içe aktarın ve uygulamadan önce yeni değişiklikleri inceleyin.</string>
     <string name="config_refresh">İçe aktarma kaydedildi. Kitaplığı yenilemek için kasayı yeniden açın.</string>
     <string name="config_invalid">%1$s, satır %2$d. Biçimi, başvuruları ve olası gizli bilgileri kontrol edin.</string>
     <string name="config_failed">Aktarım tamamlanamadı. Klasörü ve kasayı kontrol edip tekrar deneyin.</string>

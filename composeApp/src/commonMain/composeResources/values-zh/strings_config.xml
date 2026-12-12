@@ -16,6 +16,7 @@
     <string name="config_saved">配置库已导出。</string>
     <string name="config_applied">配置库已更新。</string>
     <string name="config_same">没有更改。</string>
+    <string name="config_stale">保险库在检查期间发生了更改。请重新导入文件夹，并在应用前检查新的更改。</string>
     <string name="config_refresh">导入已保存。请重新打开保险库以刷新配置库。</string>
     <string name="config_invalid">%1$s，第 %2$d 行。请检查格式、引用及可能包含的机密信息。</string>
     <string name="config_failed">无法完成传输。请检查文件夹和保险库，然后重试。</string>

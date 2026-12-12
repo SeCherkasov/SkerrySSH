@@ -19,10 +19,10 @@ class VaultWrite(val id: String, val type: RecordType, val payload: ByteArray, v
 /** Stages a whole local batch; no disk/cache mutation until every write has validated and sealed. */
 internal fun IndexedVaultRecords.sealWrites(
     writes: List<VaultWrite>,
-    crypto: VaultCrypto,
-    key: DataKey,
     deviceId: String,
     now: () -> String,
+    versions: Map<String, LibraryVersion>,
+    seal: (ByteArray, ByteArray) -> ByteArray,
 ): List<VaultRecord> {
     val working = toMutableList()
     val positions = this.positions.toMutableMap()
@@ -30,9 +30,13 @@ internal fun IndexedVaultRecords.sealWrites(
         val index = positions[write.id]
         val current = index?.let { working[it] }
         require(current == null || current.type == write.type) { "record id already holds another type" }
-        val version = (current?.version ?: 0L) + 1
+        val floor = versions[write.id]
+        require(floor == null || floor.type == write.type)
+        val previous = maxOf(current?.version ?: 0L, floor?.version ?: 0L)
+        check(previous < Long.MAX_VALUE)
+        val version = previous + 1
         val at = now()
-        val blob = crypto.seal(key, write.payload, recordAad(write.id, write.type, version, deviceId, write.deleted, at))
+        val blob = seal(write.payload, recordAad(write.id, write.type, version, deviceId, write.deleted, at))
         val record = VaultRecord(write.id, write.type, version, at, deviceId, write.deleted, blob)
         if (index != null) working[index] = record else {
             positions[write.id] = working.size

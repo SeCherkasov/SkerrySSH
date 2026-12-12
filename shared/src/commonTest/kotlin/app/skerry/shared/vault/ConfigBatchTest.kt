@@ -12,6 +12,32 @@ import kotlin.test.assertTrue
 
 class ConfigBatchTest {
     @Test
+    fun restoredSnapshotOutranksCompactedServerDeletionsAfterRestart() = runTest {
+        initializeVaultCrypto()
+        val crypto = IonspinVaultCrypto()
+        val fs = FakeFileSystem()
+        fun client(name: String) = FileVault("/$name".toPath(), crypto, name, fileSystem = fs, now = { "2026-12-12T00:00:00Z" })
+        val a = client("a")
+        a.createWithDataKey(crypto.newDataKey())
+        val peer = client("z")
+        peer.createWithDataKey(checkNotNull(a.exportDataKey()))
+        val writes = listOf(RecordType.HOST, RecordType.TUNNEL, RecordType.RUNBOOK, RecordType.SNIPPET)
+            .map { VaultWrite(it.name, it, byteArrayOf(42)) }
+        a.putAll(writes)
+        a.putAll(writes.take(1))
+        a.putAll(writes.map { VaultWrite(it.id, it.type, byteArrayOf(), deleted = true) })
+        peer.mergeRemote(a.records())
+        a.compact(writes.map { it.id })
+        assertTrue(a.records().isEmpty())
+        a.lock()
+        val restored = client("a")
+        assertEquals(UnlockResult.Success, restored.unlockWithDataKey(checkNotNull(peer.exportDataKey())))
+        restored.putAll(writes)
+        assertEquals(writes.size, peer.mergeRemote(restored.records()).applied.size)
+        writes.forEach { assertContentEquals(it.payload, peer.openPayload(it.id)) }
+    }
+
+    @Test
     fun mixedBatchCommitsAuthenticatedTombstonesAndUpsertsTogether() = runTest {
         initializeVaultCrypto()
         val crypto = IonspinVaultCrypto()

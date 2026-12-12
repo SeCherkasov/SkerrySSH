@@ -48,6 +48,7 @@ import app.skerry.ui.generated.resources.config_refresh
 import app.skerry.ui.generated.resources.config_review
 import app.skerry.ui.generated.resources.config_same
 import app.skerry.ui.generated.resources.config_saved
+import app.skerry.ui.generated.resources.config_stale
 import app.skerry.ui.generated.resources.config_title
 import app.skerry.ui.generated.resources.config_trust
 import app.skerry.ui.generated.resources.settings_cancel
@@ -73,6 +74,7 @@ internal fun ConfigPanel(sync: SyncCoordinator) {
             transfer.status == TransferStatus.Applied -> stringResource(Res.string.config_applied)
             transfer.status == TransferStatus.RefreshFailed -> stringResource(Res.string.config_refresh)
             transfer.status == TransferStatus.Unchanged -> stringResource(Res.string.config_same)
+            transfer.status == TransferStatus.Stale -> stringResource(Res.string.config_stale)
             transfer.status == TransferStatus.Failed -> stringResource(Res.string.config_failed)
             plan != null -> stringResource(Res.string.config_review)
             else -> ""

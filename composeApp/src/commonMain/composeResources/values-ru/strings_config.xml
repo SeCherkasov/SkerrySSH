@@ -16,6 +16,7 @@
     <string name="config_saved">Библиотека экспортирована.</string>
     <string name="config_applied">Библиотека обновлена.</string>
     <string name="config_same">Изменений нет.</string>
+    <string name="config_stale">Хранилище изменилось во время проверки. Импортируйте папку заново и проверьте новые изменения перед применением.</string>
     <string name="config_refresh">Импорт сохранён. Откройте хранилище заново для обновления библиотеки.</string>
     <string name="config_invalid">%1$s, строка %2$d. Проверьте формат, ссылки и возможные секреты в тексте.</string>
     <string name="config_failed">Не удалось завершить перенос. Проверьте папку и хранилище и повторите попытку.</string>

@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import app.skerry.shared.config.ConfigError
 import app.skerry.shared.config.ConfigLibrary
 import app.skerry.shared.config.ConfigPreview
+import app.skerry.shared.config.ConfigPreviewStaleException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -14,7 +15,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-internal enum class TransferStatus { Idle, Saved, Applied, Unchanged, Failed, RefreshFailed }
+internal enum class TransferStatus { Idle, Saved, Applied, Unchanged, Failed, RefreshFailed, Stale }
 
 /** Main-thread state. A picker result is consumed once and belongs to the action that launched it. */
 internal class ConfigTransfer(
@@ -84,6 +85,8 @@ internal class ConfigTransfer(
         } catch (e: ConfigError) {
             invalid = e
             status = TransferStatus.Failed
+        } catch (_: ConfigPreviewStaleException) {
+            if (status != TransferStatus.RefreshFailed) status = TransferStatus.Stale
         } catch (_: Exception) {
             if (status != TransferStatus.RefreshFailed) status = TransferStatus.Failed
         } finally {

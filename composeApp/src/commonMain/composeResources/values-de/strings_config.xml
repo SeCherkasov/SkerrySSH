@@ -16,6 +16,7 @@
     <string name="config_saved">Bibliothek exportiert.</string>
     <string name="config_applied">Bibliothek aktualisiert.</string>
     <string name="config_same">Keine Änderungen.</string>
+    <string name="config_stale">Der Tresor wurde während der Prüfung geändert. Importieren Sie den Ordner erneut und prüfen Sie die neuen Änderungen vor dem Übernehmen.</string>
     <string name="config_refresh">Import gespeichert. Öffnen Sie den Tresor erneut, um die Bibliothek zu aktualisieren.</string>
     <string name="config_invalid">%1$s, Zeile %2$d. Prüfen Sie Format, Verweise und mögliche Geheimnisse im Text.</string>
     <string name="config_failed">Übertragung fehlgeschlagen. Prüfen Sie Ordner und Tresor und versuchen Sie es erneut.</string>

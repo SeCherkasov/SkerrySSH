@@ -9,6 +9,10 @@ Open **Settings → Sync → Library as TOML** on desktop or **More → Sync →
 
 Import saves records without running commands or starting connections. Check the addresses that will receive credentials, jumps, agent forwarding, production tags, shell paths, file transfers and tunnel bindings. An autostart tunnel can start on the next unlock. Editing a running forward changes its configuration for the next activation.
 
+## Restoring a synced snapshot
+
+Let each device finish syncing before restoring an earlier snapshot. After a synced deletion, Skerry keeps the authenticated deletion version and device ID for that library ID and type in encrypted local vault metadata. Importing the same ID again can then replace the deletion on the server. The files cannot set sync versions. Devices that already discarded the deletion with an older client may lack this history. Verify the restored entries on another device before discarding your backup.
+
 ## What stays private
 
 Credential payloads, private keys, trust decisions, history, team spaces and sync settings are outside this format. A host references existing vault credentials by ID. The destination must already have the referenced records. Snippet vault placeholders remain literal. A Git checkout alone cannot restore the vault.

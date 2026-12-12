@@ -105,6 +105,9 @@ private fun Entry.reviewText(other: Entry?): String {
 
 class ConfigChange internal constructor(val file: String, val id: String, val before: String?, val after: String?)
 
+/** The reviewed vault state no longer matches; build and review a fresh preview before applying. */
+class ConfigPreviewStaleException : IllegalStateException("Configuration preview is stale")
+
 class ConfigPreview internal constructor(val changes: List<ConfigChange>, private val commit: () -> Unit) {
     fun apply() = commit()
 }
@@ -199,9 +202,9 @@ class ConfigLibrary(private val vault: Vault) {
         }
         return ConfigPreview(changes) {
             vault.transaction {
-                check(vault.isUnlocked && vault.revision == current.revision)
+                if (!vault.isUnlocked || vault.revision != current.revision) throw ConfigPreviewStaleException()
                 // Also protects Vault implementations without a revision counter.
-                check(vault.records().associateBy { it.id } == current.records)
+                if (vault.records().associateBy { it.id } != current.records) throw ConfigPreviewStaleException()
                 val writes = mutableListOf<VaultWrite>()
                 try {
                     for (id in ids) {
