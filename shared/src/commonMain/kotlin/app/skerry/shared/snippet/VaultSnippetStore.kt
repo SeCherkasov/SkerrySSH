@@ -1,11 +1,11 @@
 package app.skerry.shared.snippet
 
+import app.skerry.shared.vault.LibraryOrder
 import app.skerry.shared.vault.LibraryOrderStore
 import app.skerry.shared.vault.RecordType
 import app.skerry.shared.vault.TrashStore
 import app.skerry.shared.vault.Vault
 import app.skerry.shared.vault.VaultRecordCodec
-import app.skerry.shared.vault.requireSameIds
 import app.skerry.shared.vault.sortedByOrder
 
 /**
@@ -27,9 +27,9 @@ class VaultSnippetStore(
 
     private val codec = VaultRecordCodec(vault, RecordType.SNIPPET, Snippet.serializer(), trash) { it.label }
 
-    override fun all(): List<Snippet> {
-        if (!vault.isUnlocked) return emptyList()
-        return codec.list().sortedByOrder(order.read().snippets) { it.id }
+    override fun all(): List<Snippet> = vault.transaction {
+        if (!vault.isUnlocked) return@transaction emptyList()
+        codec.list { it.id }.sortedByOrder(order.read().snippets) { it.id }
     }
 
     /**
@@ -54,26 +54,6 @@ class VaultSnippetStore(
         if (id in current.snippets) order.write(current.copy(snippets = current.snippets - id))
     }
 
-    override fun reorder(transform: (List<Snippet>) -> List<Snippet>) = vault.transaction {
-        // Read-compute-write under one vault lock: a mergeRemote landing between the all() snapshot
-        // and the write below would be clobbered with an order computed from a stale list.
-        val current = all()
-        val updated = transform(current)
-        requireSameIds(current, updated) { it.id }
-        // Only snippets whose content actually changed (a folder move rewrites Snippet.group) — a
-        // pure reorder must not bump every record's version, that is sync traffic for nothing.
-        // A snippet whose payload this build cannot decode is not in `current` at all (codec.list
-        // skips it), so the order written below forgets where it sat — as the host tree does. It
-        // reappears at the end of the library once the payload can be read again.
-        val byId = current.associateBy { it.id }
-        for (snippet in updated) {
-            if (byId[snippet.id] != snippet) codec.put(snippet.id, snippet)
-        }
-        val existing = order.readOrNull() ?: return@transaction // see [remove]
-        // Only when the order actually moved: a content-only transform (renaming a folder) would
-        // otherwise bump the record on every call, and a device still holding an older order would
-        // push it back over a reorder made elsewhere.
-        val ids = updated.map { it.id }
-        if (ids != existing.snippets) order.write(existing.copy(snippets = ids))
-    }
+    override fun reorder(transform: (List<Snippet>) -> List<Snippet>) =
+        order.reorder(codec, Snippet::id, LibraryOrder::snippets, { copy(snippets = it) }, transform)
 }

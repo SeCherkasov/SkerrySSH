@@ -77,6 +77,8 @@ internal class VaultRecordCodec<T>(
         }
     }
 
+    fun writeOf(id: String, value: T): VaultWrite = VaultWrite(id, type, encode(value))
+
     fun encode(value: T): ByteArray = json.encodeToString(serializer, value).encodeToByteArray()
 
     fun decode(payload: ByteArray?): T? =

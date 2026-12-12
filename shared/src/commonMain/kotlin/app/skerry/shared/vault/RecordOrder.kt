@@ -25,3 +25,18 @@ internal fun <T> requireSameIds(current: List<T>, updated: List<T>, id: (T) -> S
         "reorder must preserve the id set (had ${current.size}, got ${updated.size})"
     }
 }
+
+/** Replace only readable slots, preserving unreadable records and unlisted items' stable order. */
+internal fun <T> reorderedIds(existing: List<String>, current: List<T>, updated: List<T>, id: (T) -> String): List<String> {
+    val before = current.map(id)
+    val after = updated.map(id)
+    if (before == after) return existing
+    val readable = before.toHashSet()
+    val replacements = after.iterator()
+    return buildList {
+        existing.forEach { slot ->
+            if (slot !in readable) add(slot) else if (replacements.hasNext()) add(replacements.next())
+        }
+        while (replacements.hasNext()) add(replacements.next())
+    }
+}

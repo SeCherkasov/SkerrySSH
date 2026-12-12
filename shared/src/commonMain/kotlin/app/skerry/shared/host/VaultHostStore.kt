@@ -12,6 +12,7 @@ import app.skerry.shared.vault.VaultWrite
 import app.skerry.shared.vault.WorkspaceLayout
 import app.skerry.shared.vault.VaultRecordCodec
 import app.skerry.shared.vault.WorkspaceLayoutStore
+import app.skerry.shared.vault.reorderedIds
 import app.skerry.shared.vault.requireSameIds
 import app.skerry.shared.vault.sortedByOrder
 
@@ -107,7 +108,7 @@ class VaultHostStore(
         val updated = transform(current)
         requireSameIds(current, updated) { it.id }
         commitBatch(changedHosts(current, updated), existing, existing?.copy(
-            hostOrder = reorderedIds(existing.hostOrder, current, updated),
+            hostOrder = reorderedIds(existing.hostOrder, current, updated) { it.id },
         ))
     }
 
@@ -123,7 +124,7 @@ class VaultHostStore(
         val updated = transform(current)
         requireSameIds(current, updated) { it.id }
         val updatedLayout = existing.copy(
-            hostOrder = reorderedIds(existing.hostOrder, current, updated),
+            hostOrder = reorderedIds(existing.hostOrder, current, updated) { it.id },
             groups = editedGroups(existing.groups, oldName, newName),
             remoteDesktopGroups = editedGroups(existing.remoteDesktopGroups, oldName, newName),
         )
@@ -140,20 +141,6 @@ class VaultHostStore(
         val merged = mutableSetOf<String>()
         return groups.mapNotNull { if (it == oldName) newName else it }
             .filter { it != newName || merged.add(it) }
-    }
-
-    private fun reorderedIds(existing: List<String>, current: List<Host>, updated: List<Host>): List<String> {
-        if (current.map { it.id } == updated.map { it.id }) return existing
-        val readable = current.mapTo(mutableSetOf()) { it.id }
-        val replacements = updated.map { it.id }.iterator()
-        // An unreadable profile is still live. Keep its slot so it returns to the same position
-        // after another key becomes available, rather than silently dropping it from the layout.
-        return buildList {
-            existing.forEach { id ->
-                if (id !in readable) add(id) else if (replacements.hasNext()) add(replacements.next())
-            }
-            while (replacements.hasNext()) add(replacements.next())
-        }
     }
 
     private fun commitBatch(

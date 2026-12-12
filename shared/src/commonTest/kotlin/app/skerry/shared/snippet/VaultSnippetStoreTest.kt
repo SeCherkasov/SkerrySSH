@@ -20,6 +20,24 @@ class VaultSnippetStoreTest {
         Snippet(id = id, label = label, command = "echo $id", tags = listOf("ops"))
 
     @Test
+    fun `a folder move retains unreadable slots and leaves an unreadable order intact`() {
+        val vault = FakeVault()
+        val store = VaultSnippetStore(vault)
+        val order = LibraryOrderStore(vault)
+        listOf("a", "b", "c").forEach { store.put(snippet(it)) }
+        store.reorder { it.reversed() }
+        vault.unreadable += "b"
+        store.reorder { rows -> rows.reversed().map { it.copy(group = "ops") } }
+        assertEquals(listOf("a", "b", "c"), order.read().snippets)
+        vault.unreadable.clear()
+        assertEquals(listOf("ops", null, "ops"), store.all().map { it.group })
+        vault.unreadable += LibraryOrderStore.ORDER_ID
+        val before = vault.records()
+        store.reorder { rows -> rows.reversed().map { it.copy(group = null) } }
+        assertEquals(before, vault.records())
+    }
+
+    @Test
     fun `put then all returns the snippet`() {
         val store = VaultSnippetStore(FakeVault())
         store.put(snippet("s1", "Disk"))
@@ -245,6 +263,7 @@ class VaultSnippetStoreTest {
 
         val readsBefore = vault.readsOutsideTransaction
         store.reorder { it.reversed() }
+        store.all() // The catalog read after the edit must also see a single snapshot.
 
         assertEquals(readsBefore, vault.readsOutsideTransaction, "the library was read outside the transaction")
         assertTrue(vault.lastPutInTransaction, "the order was written outside the transaction")

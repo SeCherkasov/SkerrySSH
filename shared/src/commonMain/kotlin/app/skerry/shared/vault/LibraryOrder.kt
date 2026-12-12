@@ -49,6 +49,40 @@ class LibraryOrderStore(private val vault: Vault) {
         store.save(order)
     }
 
+    /** Stage a folder edit and any order change together. A transaction alone does not roll back file writes. */
+    internal fun <T> reorder(
+        codec: VaultRecordCodec<T>,
+        id: (T) -> String,
+        orderOf: (LibraryOrder) -> List<String>,
+        replace: LibraryOrder.(List<String>) -> LibraryOrder,
+        transform: (List<T>) -> List<T>,
+    ) = vault.transaction {
+        if (!vault.isUnlocked) return@transaction
+        val order = readOrNull()
+        val ids = order?.let(orderOf).orEmpty()
+        val current = codec.list(id).sortedByOrder(ids, id)
+        val updated = transform(current)
+        requireSameIds(current, updated, id)
+        val next = reorderedIds(ids, current, updated, id)
+        // Do not save half of a move when the other library's order cannot be recovered.
+        if (next != ids && order == null) return@transaction
+        val original = current.associateBy(id)
+        val writes = mutableListOf<VaultWrite>()
+        try {
+            for (item in updated) {
+                val key = id(item)
+                if (original[key] != item) writes += codec.writeOf(key, item)
+            }
+            if (order != null && next != ids) {
+                val payload = VaultRecordCodec.json.encodeToString(LibraryOrder.serializer(), order.replace(next))
+                writes += VaultWrite(ORDER_ID, RecordType.LIBRARY_ORDER, payload.encodeToByteArray())
+            }
+            if (writes.isNotEmpty()) vault.putAll(writes)
+        } finally {
+            writes.forEach { it.payload.fill(0) }
+        }
+    }
+
     companion object {
         /**
          * Reserved id of the library-order record, prefixed like [WorkspaceLayoutStore.LAYOUT_ID].
