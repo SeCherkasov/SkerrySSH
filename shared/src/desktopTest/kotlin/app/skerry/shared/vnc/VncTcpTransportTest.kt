@@ -11,6 +11,8 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import jdk.net.ExtendedSocketOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -98,6 +100,33 @@ class VncTcpTransportTest {
             withContext(Dispatchers.IO) { closed.get(TIMEOUT_MS, TimeUnit.MILLISECONDS) }
         } finally {
             collector.cancel()
+            session.close()
+        }
+    }
+
+    @Test
+    fun `idle sessions keep TCP probes enabled without a read timeout`() = runBlocking {
+        serveHandshakeThen { }
+        lateinit var client: Socket
+        val transport = VncTcpTransport(openSocket = { host, port ->
+            Socket(host, port).also { client = it }
+        })
+        val session = transport.connect(
+            SshTarget(host = server.inetAddress.hostAddress, port = server.localPort, username = ""),
+            VncAuth.None,
+        )
+        try {
+            assertTrue(client.keepAlive, "idle sessions require TCP keepalive")
+            assertEquals(0, client.soTimeout, "a healthy idle desktop must not time out")
+            val expected = listOf(
+                ExtendedSocketOptions.TCP_KEEPIDLE to 60,
+                ExtendedSocketOptions.TCP_KEEPINTERVAL to 10,
+                ExtendedSocketOptions.TCP_KEEPCOUNT to 3,
+            )
+            for ((option, value) in expected) {
+                if (option in client.supportedOptions()) assertEquals(value, client.getOption(option), option.name())
+            }
+        } finally {
             session.close()
         }
     }
