@@ -4,11 +4,15 @@ import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
+import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.statements.UpdateBuilder
 import org.jetbrains.exposed.v1.core.statements.api.ExposedBlob
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
+
+private const val READ_BATCH_SIZE = 400
 
 /**
  * A record received from the client, not yet assigned a server cursor.
@@ -83,45 +87,25 @@ class RecordRepository(
         var seq = seqBefore
         var grew = 0L
 
-        val result = incoming.map { rec ->
-            val existing = Records.selectAll()
-                .where { (Records.accountId eq accountId) and (Records.recordId eq rec.id) }
-                .singleOrNull()
-
-            val wins = existing == null ||
-                rec.version > existing[Records.version] ||
-                (rec.version == existing[Records.version] && rec.deviceId > existing[Records.deviceId])
-
-            if (wins) {
-                seq += 1
-                val newSeq = seq
-                grew += rec.blob.size - (existing?.get(Records.blob)?.bytes?.size ?: 0)
-                if (existing == null) {
-                    Records.insert {
-                        it[Records.accountId] = accountId
-                        it[recordId] = rec.id
-                        it[type] = rec.type
-                        it[version] = rec.version
-                        it[updatedAt] = rec.updatedAt
-                        it[deviceId] = rec.deviceId
-                        it[deleted] = rec.deleted
-                        it[blob] = ExposedBlob(rec.blob)
-                        it[serverSeq] = newSeq
-                    }
-                } else {
-                    Records.update({ (Records.accountId eq accountId) and (Records.recordId eq rec.id) }) {
-                        it[type] = rec.type
-                        it[version] = rec.version
-                        it[updatedAt] = rec.updatedAt
-                        it[deviceId] = rec.deviceId
-                        it[deleted] = rec.deleted
-                        it[blob] = ExposedBlob(rec.blob)
-                        it[serverSeq] = newSeq
-                    }
+        val result = ArrayList<StoredRecord>(incoming.size)
+        // Keep both SQL parameters and old ciphertexts bounded. A later chunk reads our own
+        // writes, while repeated IDs in this chunk must observe each preceding winner in order.
+        for (batch in incoming.chunked(READ_BATCH_SIZE)) {
+            val ids = batch.map { it.id }.toSet()
+            val current = Records.selectAll()
+                .where { (Records.accountId eq accountId) and (Records.recordId inList ids) }
+                .map { it.toStoredRecord() }.associateByTo(HashMap()) { it.id }
+            for (rec in batch) {
+                val existing = current[rec.id]
+                if (existing != null && !rec.beats(existing)) {
+                    result += existing
+                    continue
                 }
-                StoredRecord(rec.id, rec.type, rec.version, rec.updatedAt, rec.deviceId, rec.deleted, rec.blob, newSeq)
-            } else {
-                existing.toStoredRecord()
+                seq++
+                grew += rec.blob.size - (existing?.blob?.size ?: 0)
+                val winner = store(accountId, rec, seq, insert = existing == null)
+                current[rec.id] = winner
+                result += winner
             }
         }
 
@@ -132,6 +116,31 @@ class RecordRepository(
             Accounts.update({ Accounts.id eq accountId }) { it[syncSeq] = seq }
         }
         UpsertResult(result, seq, changed, seqBefore)
+    }
+
+    private fun IncomingRecord.beats(other: StoredRecord): Boolean =
+        version > other.version || (version == other.version && deviceId > other.deviceId)
+
+    private fun store(accountId: String, rec: IncomingRecord, seq: Long, insert: Boolean): StoredRecord {
+        fun write(row: UpdateBuilder<*>) {
+            row[Records.type] = rec.type
+            row[Records.version] = rec.version
+            row[Records.updatedAt] = rec.updatedAt
+            row[Records.deviceId] = rec.deviceId
+            row[Records.deleted] = rec.deleted
+            row[Records.blob] = ExposedBlob(rec.blob)
+            row[Records.serverSeq] = seq
+        }
+        if (insert) {
+            Records.insert {
+                it[Records.accountId] = accountId
+                it[recordId] = rec.id
+                write(it)
+            }
+        } else {
+            Records.update({ (Records.accountId eq accountId) and (Records.recordId eq rec.id) }) { write(it) }
+        }
+        return StoredRecord(rec.id, rec.type, rec.version, rec.updatedAt, rec.deviceId, rec.deleted, rec.blob, seq)
     }
 
     /**
