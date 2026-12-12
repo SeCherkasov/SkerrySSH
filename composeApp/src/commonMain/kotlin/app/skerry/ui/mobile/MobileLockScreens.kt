@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -331,35 +333,42 @@ private fun MobileLockScaffold(
     error: VaultGateError?,
     fields: @Composable () -> Unit,
 ) {
-    Column(
+    val message = error?.let { vaultGateErrorMessage(it) }
+    Box(
         Modifier
             .fillMaxSize()
             .background(Brush.radialGradient(colors = listOf(Skerry.colors.surfaceDeep, Skerry.colors.bg)))
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 30.dp, vertical = 64.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        BrandPlate(size = 64.dp, corner = 16.dp)
-        Spacer(Modifier.height(16.dp))
-        Txt(title, color = Skerry.colors.text, size = 20.sp, weight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Txt(subtitle, color = Skerry.colors.dim, size = 13.sp)
-        Spacer(Modifier.height(26.dp))
-        Column(Modifier.width(300.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            fields()
-            // Same rule as the desktop gate: composed unconditionally so the announcement survives
-            // the error appearing (see LockScaffold).
-            StatusAnnouncer(error?.let { vaultGateErrorMessage(it) } ?: "")
-            if (error != null) {
-                Spacer(Modifier.height(12.dp))
-                Txt(vaultGateErrorMessage(error), color = Skerry.colors.storm, size = 12.sp)
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 30.dp, vertical = 64.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            BrandPlate(size = 64.dp, corner = 16.dp)
+            Spacer(Modifier.height(16.dp))
+            Txt(title, color = Skerry.colors.text, size = 20.sp, weight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Txt(subtitle, color = Skerry.colors.dim, size = 13.sp)
+            Spacer(Modifier.height(26.dp))
+            Column(Modifier.width(300.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                fields()
+                if (message != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Txt(message, color = Skerry.colors.storm, size = 12.sp)
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Row(
+                Modifier.padding(top = 24.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Sym("shield_lock", size = 14.sp, color = Skerry.colors.faint)
+                Txt(stringResource(Res.string.shell_footer_never_leaves_short), color = Skerry.colors.faint, size = 11.sp)
             }
         }
-        Spacer(Modifier.weight(1f))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Sym("shield_lock", size = 14.sp, color = Skerry.colors.faint)
-            Txt(stringResource(Res.string.shell_footer_never_leaves_short), color = Skerry.colors.faint, size = 11.sp)
-        }
+        // Android prunes offscreen semantics. Keep the live region in the viewport as the form scrolls.
+        StatusAnnouncer(message.orEmpty())
     }
 }
 

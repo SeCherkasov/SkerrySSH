@@ -1,17 +1,30 @@
 package app.skerry.ui.mobile
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import app.skerry.ui.app.UiTags
 import app.skerry.ui.desktop.onField
 import app.skerry.ui.desktop.runForm
+import app.skerry.ui.desktop.string
 import app.skerry.ui.generated.resources.Res
 import app.skerry.ui.generated.resources.shell_master_password
 import app.skerry.ui.generated.resources.shell_repeat_password
+import app.skerry.ui.generated.resources.vtail_error_wrong_password
+import app.skerry.ui.vault.VaultGateError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -28,6 +41,22 @@ import kotlin.test.assertNull
  */
 @OptIn(ExperimentalTestApi::class)
 class MobileLockFormTest {
+
+    @Test
+    fun `the error announcer stays in the viewport when the form extends below it`() {
+        val error = mutableStateOf<VaultGateError?>(null)
+        runForm({
+            Box(Modifier.size(720.dp, 160.dp)) {
+                MobileUnlockScreen(error.value, false, onUnlock = {}, onBiometric = {}, onForgotPassword = {})
+            }
+        }) {
+            val announcer = onNode(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            val initialId = announcer.assertIsDisplayed().fetchSemanticsNode().id
+            runOnIdle { error.value = VaultGateError.WrongPassword }
+            announcer.assertIsDisplayed().assertContentDescriptionEquals(string(Res.string.vtail_error_wrong_password))
+            assertEquals(initialId, announcer.fetchSemanticsNode().id)
+        }
+    }
 
     @Test
     fun `the typed password reaches the caller`() {
