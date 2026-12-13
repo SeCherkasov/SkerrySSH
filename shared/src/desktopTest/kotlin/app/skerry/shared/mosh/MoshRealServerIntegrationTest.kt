@@ -10,11 +10,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Assumptions.assumeTrue
 
 /**
  * End-to-end check against a REAL `mosh-server` on localhost: proves on-the-wire
  * compatibility (OCB cipher, protobuf, fragmentation, SSP) beyond our own fakes.
- * Skips silently when mosh isn't installed — install it (`sudo dnf install mosh`)
+ * Reports a JUnit skip when mosh isn't installed — install it (`sudo dnf install mosh`)
  * and rerun `:shared:desktopTest --tests "*MoshRealServer*"` to exercise it.
  */
 class MoshRealServerIntegrationTest {
@@ -25,13 +26,11 @@ class MoshRealServerIntegrationTest {
 
     @Test
     fun `full session against a real mosh-server`() {
-        val binary = moshServerBinary() ?: run {
-            println("mosh-server not installed — skipping the real-server integration test")
-            return
-        }
+        val binary = moshServerBinary()
+        assumeTrue(binary != null, "Install mosh-server in /usr/bin or /usr/local/bin to run the live Mosh test")
         // Plain launch (no -s: there is no SSH_CONNECTION here); the process daemonizes
         // after printing MOSH CONNECT, so exec-style capture works.
-        val process = ProcessBuilder(binary, "new", "-c", "256", "-l", "LANG=C.UTF-8", "-l", "LC_ALL=C.UTF-8")
+        val process = ProcessBuilder(binary, "new", "-i", "127.0.0.1", "-c", "256", "-l", "LANG=C.UTF-8", "-l", "LC_ALL=C.UTF-8")
             .redirectErrorStream(false)
             .start()
         assertTrue(process.waitFor(15, TimeUnit.SECONDS), "mosh-server did not detach in time")
@@ -39,7 +38,7 @@ class MoshRealServerIntegrationTest {
         val stderr = process.errorStream.bufferedReader().readText()
         val result = MoshBootstrap.parse(process.exitValue(), stdout, stderr)
         val success = result as? MoshBootstrapResult.Success
-            ?: fail("mosh-server bootstrap failed: $result\n$stdout\n$stderr")
+            ?: fail("mosh-server bootstrap failed: ${result::class.simpleName}, exit ${process.exitValue()}")
 
         runBlocking {
             val connection = MoshConnection("127.0.0.1", success.port, success.key, 10_000)
