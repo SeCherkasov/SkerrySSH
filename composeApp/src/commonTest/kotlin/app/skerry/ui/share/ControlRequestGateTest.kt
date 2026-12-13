@@ -63,19 +63,6 @@ class ControlRequestGateTest {
         assertTrue(gate.admits("mate@x.io"), "a decision this old is not the one being re-raised")
     }
 
-    /** The window is the asker's, not the share's: a colleague still gets their one question. */
-    @Test
-    fun a_denial_does_not_silence_the_other_viewers() {
-        val time = TestTimeSource()
-        val gate = ControlRequestGate(time)
-
-        gate.admits("mate@x.io")
-        gate.answered(granted = false)
-        time += CONTROL_PROMPT_FLOOR
-
-        assertTrue(gate.admits("mallory@x.io"))
-    }
-
     /**
      * The account is the relay's own stamp, so the per-account window costs a hostile relay one
      * invented name per replay and nothing else. The floor is what it cannot write around: a minute
@@ -100,14 +87,14 @@ class ControlRequestGateTest {
 
     /** Granting ends every refusal: input is allowed, and after a revoke asking must work again. */
     @Test
-    fun granting_clears_what_was_refused_before() {
+    fun a_denial_allows_other_viewers_and_a_grant_clears_the_refusal() {
         val time = TestTimeSource()
         val gate = ControlRequestGate(time)
 
-        gate.admits("mate@x.io")
+        assertTrue(gate.admits("mate@x.io"))
         gate.answered(granted = false)
         time += CONTROL_PROMPT_FLOOR
-        assertTrue(gate.admits("mallory@x.io"))
+        assertTrue(gate.admits("mallory@x.io"), "denying one viewer must not silence another")
         gate.answered(granted = true)
         time += CONTROL_PROMPT_FLOOR
 
