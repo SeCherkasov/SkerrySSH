@@ -24,6 +24,11 @@ kotlin {
             // configDir() honours XDG_CONFIG_HOME: point it at the build directory so a test
             // touching the desktop prefs/caches cannot write into the developer's ~/.config/skerry.
             environment("XDG_CONFIG_HOME", layout.buildDirectory.dir("test-config").get().asFile.absolutePath)
+            // Each Xvfb run can select a new display and authority file. Reconfigure the cached
+            // worker environment when either selection changes, including when it is unset.
+            listOf("DISPLAY", "XAUTHORITY").forEach { name ->
+                providers.environmentVariable(name).orNull?.let { environment(name, it) }
+            }
         }
     }
 
