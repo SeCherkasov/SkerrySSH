@@ -85,7 +85,8 @@ fun DesktopPasswordDialog(
     // Keyed like the focus effect below: were the dialog ever re-pointed at another host in place,
     // an unkeyed buffer would submit the first host's password to the second.
     var password by remember(host.id) { mutableStateOf("") }
-    val submit = { if (password.isNotEmpty()) onConnect(password) }
+    val canSubmit = host.connectionType.isVnc || password.isNotEmpty()
+    val submit = { if (canSubmit) onConnect(password) }
     // And the field takes the caret itself. Without it the keyboard stays where it was — on the
     // live session this dialog opened over — and the password is typed into that shell instead,
     // which is also why the keyboard-interactive dialog focuses its first answer.
@@ -184,7 +185,7 @@ fun DesktopPasswordDialog(
                     Txt(stringResource(Res.string.shell_not_stored_once), color = Skerry.colors.faint, size = 11.sp)
                 }
                 CancelButton(stringResource(Res.string.shell_cancel), onClick = onDismiss, modifier = Modifier.testTag(UiTags.FORM_CANCEL))
-                PrimaryButton(stringResource(Res.string.shell_connect), onClick = submit, enabled = password.isNotEmpty(), modifier = Modifier.testTag(UiTags.FORM_SAVE))
+                PrimaryButton(stringResource(Res.string.shell_connect), onClick = submit, enabled = canSubmit, modifier = Modifier.testTag(UiTags.FORM_SAVE))
             }
         }
     }

@@ -29,6 +29,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.skerry.shared.host.Host
+import app.skerry.shared.ssh.isVnc
 import app.skerry.shared.vault.Credential
 import app.skerry.ui.connection.connectionSubtitle
 import app.skerry.ui.host.rowLabel
@@ -62,8 +63,9 @@ fun MobilePasswordSheet(
     secrets: List<Credential> = emptyList(),
     onUseSecret: (Credential) -> Unit = {},
 ) {
-    var password by remember { mutableStateOf("") }
-    val submit = { if (password.isNotEmpty()) onConnect(password) }
+    var password by remember(host.id) { mutableStateOf("") }
+    val canSubmit = host.connectionType.isVnc || password.isNotEmpty()
+    val submit = { if (canSubmit) onConnect(password) }
     // The desktop dialog's rules, on the phone as well — see [rememberPromptFocus]: registered as a
     // modal so the session underneath does not claim the keyboard back, holding the caret (a
     // hardware keyboard on a tablet or DeX would otherwise type the password into that session's
@@ -120,8 +122,8 @@ fun MobilePasswordSheet(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(if (password.isNotEmpty()) Skerry.colors.cyan else Skerry.colors.cyan.copy(alpha = 0.4f))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = submit)
+                    .background(if (canSubmit) Skerry.colors.cyan else Skerry.colors.cyan.copy(alpha = 0.4f))
+                    .clickable(enabled = canSubmit, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = submit)
                     .padding(15.dp),
                 contentAlignment = Alignment.Center,
             ) {
