@@ -1,5 +1,6 @@
 package app.skerry.android
 
+import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,6 +24,8 @@ import app.skerry.ui.terminal.TerminalSessionPrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
 
 /**
  * Process-scoped half of the Android session keep-alive: the sessions graph, its scope, and the
@@ -62,6 +65,7 @@ internal object KeepAliveRuntime {
     /** The one bridge instance for the process (see [AndroidSessionKeepAlive]); set once. */
     @Volatile
     var bridge: AndroidSessionKeepAlive? = null
+        private set
 
     /**
      * Live terminal settings for NEW sessions, refreshed by the UI on every settings change. A
@@ -71,13 +75,21 @@ internal object KeepAliveRuntime {
     @Volatile
     var terminalPrefs: TerminalSessionPrefs = TerminalSessionPrefs()
 
-    /**
-     * The current Activity's notification-permission hook (Android 13+), invoked once when the
-     * first session opens. Replaced in onCreate, cleared in onDestroy — never a static strong
-     * reference to a dead Activity.
-     */
-    @Volatile
-    var onFirstSession: (() -> Unit)? = null
+    // Activity owns the callback. Resolve it only on the main thread, including after a queued hop.
+    private var permission = WeakReference<(() -> Unit)>(null)
+
+    fun attach(application: Application, request: () -> Unit) {
+        if (bridge == null) bridge = AndroidSessionKeepAlive(application)
+        permission = WeakReference(request)
+    }
+
+    fun detach(request: () -> Unit) {
+        if (permission.get() === request) permission.clear()
+    }
+
+    fun requestPermission() {
+        scope.launch { permission.get()?.invoke() }
+    }
 
     /**
      * Session id routed from a per-session notification tap; the UI activates that pane once and

@@ -77,14 +77,6 @@ class SessionKeepAliveService : Service() {
         private const val SUMMARY_ID = 0x5E77
         // Per-session notifications start here and increment.
         private const val SESSION_ID_BASE = 0x5E78
-
-        /**
-         * The process-side bridge, registered by [AndroidSessionKeepAlive] so a system-restarted
-         * service (START_STICKY, null intent) can rebuild its notification map from the still-live
-         * session set instead of showing nothing.
-         */
-        @Volatile
-        var bridgeInstance: AndroidSessionKeepAlive? = null
     }
 
     // sessionId -> notification id. Kept only while the service lives; the process-side
@@ -201,17 +193,16 @@ class SessionKeepAliveService : Service() {
             // notification the app posts, so cancelAll is safe).
             notificationManager().cancelAll()
             createChannel()
-            bridgeInstance?.snapshotSessions().orEmpty().forEach { (id, host) -> addSessionInternal(id, host) }
+            KeepAliveRuntime.bridge?.snapshotSessions().orEmpty().forEach { (id, host) -> addSessionInternal(id, host) }
         }
         when (intent.action) {
-            ACTION_REMOVE -> removeSession(intent.getStringExtra(EXTRA_SESSION_ID))
             ACTION_SYNC_WAKE_LOCK -> {
                 syncWakeLock()
                 // Nothing to keep alive: the switch was flipped as the last session was closing.
                 // This start never went foreground, so there is nothing to tear down but the service.
                 if (sessions.isEmpty) stopSelf()
             }
-            else -> addSession(intent) // ACTION_ADD; also the plain-start fallback path
+            else -> reconcileSession(intent)
         }
         return START_STICKY
     }
@@ -235,7 +226,7 @@ class SessionKeepAliveService : Service() {
         // would linger as an undismissable duplicate. Clear everything and re-post (this service
         // owns every notification the app posts); the immediate re-post below is flicker-free.
         notificationManager().cancelAll()
-        val snapshot = SessionKeepAliveService.bridgeInstance?.snapshotSessions().orEmpty()
+        val snapshot = KeepAliveRuntime.bridge?.snapshotSessions().orEmpty()
         if (snapshot.isEmpty()) {
             wakeLock.release()
             startForegroundCompat(buildSummaryNotification(0))
@@ -268,14 +259,19 @@ class SessionKeepAliveService : Service() {
         }
     }
 
-    private fun addSession(intent: Intent) {
+    private fun reconcileSession(intent: Intent) {
         val sessionId = intent.getStringExtra(EXTRA_SESSION_ID)
-        val hostLabel = intent.getStringExtra(EXTRA_HOST_LABEL)
+        // Worker threads can deliver ADD and REMOVE out of order. Never resurrect a closed tab.
+        val hostLabel = sessionId?.let { KeepAliveRuntime.bridge?.snapshotSessions()?.get(it) }
+        if (hostLabel == null && (intent.action == ACTION_REMOVE || !sessions.isEmpty)) {
+            removeSession(sessionId)
+            return
+        }
         if (sessionId == null || hostLabel == null) {
             // Malformed/replayed intent. If it arrived on the initial startForegroundService the OS
             // still expects startForeground within its window — honor the contract, then let the
             // empty service go, instead of crashing with ForegroundServiceDidNotStartInTime.
-            Log.w(TAG, "keep-alive add without extras dropped")
+            Log.w(TAG, "stale or malformed keep-alive start dropped")
             if (sessions.isEmpty) {
                 createChannel()
                 startForegroundCompat(buildSummaryNotification(0))

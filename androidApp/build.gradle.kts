@@ -51,6 +51,12 @@ android {
         sourceSets.getByName("debug").res.srcDir(resources)
         defaultConfig.testInstrumentationRunner = "app.skerry.android.HttpsProbe"
     }
+    if (providers.gradleProperty("skerry.keepAliveProbe").isPresent) {
+        require(!providers.gradleProperty("skerry.httpsProbeRes").isPresent)
+        layout.buildDirectory.set(layout.projectDirectory.dir("build/keepAliveProbe"))
+        buildTypes.getByName("debug").applicationIdSuffix = ".keepaliveprobe"
+        defaultConfig.testInstrumentationRunner = "app.skerry.android.KeepAliveProbe"
+    }
     packaging {
         resources {
             // LICENSE.md is shipped in every BouncyCastle jar (bcprov/bcpkix/bcutil) since 1.85;

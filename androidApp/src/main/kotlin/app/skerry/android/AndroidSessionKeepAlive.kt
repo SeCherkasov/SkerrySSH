@@ -1,6 +1,6 @@
 package app.skerry.android
 
-import android.content.Context
+import android.app.Application
 import android.content.Intent
 import android.util.Log
 import app.skerry.ui.keepalive.SessionKeepAliveBridge
@@ -21,14 +21,7 @@ import app.skerry.ui.keepalive.SessionKeepAliveBridge
  * events can never wedge the service.
  */
 class AndroidSessionKeepAlive(
-    private val context: Context,
-    /**
-     * Called once, when the FIRST session of the process opens (transition empty -> non-empty).
-     * The platform uses it for the lazy notification-permission request on Android 13+ — tied to
-     * the user's first explicit connect instead of app startup. Must itself be safe to call from
-     * any thread (see [KeepAliveRuntime.onFirstSession]).
-     */
-    private val onFirstSession: (() -> Unit)? = null,
+    private val context: Application,
 ) : SessionKeepAliveBridge {
 
     private companion object {
@@ -41,12 +34,6 @@ class AndroidSessionKeepAlive(
     private val sessions = LinkedHashMap<String, String>()
     private val lock = Any()
 
-    init {
-        // Let the service rebuild its notification map after a system restart (see
-        // SessionKeepAliveService.replaySessionsFromBridge).
-        SessionKeepAliveService.bridgeInstance = this
-    }
-
     /** Point-in-time copy of the live sessions, for the service to replay after a restart. */
     fun snapshotSessions(): Map<String, String> = synchronized(lock) { LinkedHashMap(sessions) }
 
@@ -56,8 +43,7 @@ class AndroidSessionKeepAlive(
             sessions[sessionId] = hostLabel
             empty
         }
-        if (wasEmpty) runCatching { onFirstSession?.invoke() }
-            .onFailure { Log.w(TAG, "first-session hook failed", it) }
+        if (wasEmpty) KeepAliveRuntime.requestPermission()
         val intent = Intent(context, SessionKeepAliveService::class.java)
             .setAction(SessionKeepAliveService.ACTION_ADD)
             .putExtra(SessionKeepAliveService.EXTRA_SESSION_ID, sessionId)
