@@ -27,9 +27,12 @@ import app.skerry.ui.ai.FailedCommandExplanationController
 import app.skerry.ui.desktop.runForm
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import java.nio.file.Files
@@ -103,16 +106,23 @@ class FailedCommandExplanationDialogTest {
         } finally { controller.cancel(); scope.cancel() }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun longPressLowerHalfOfFailedMarkerKeepsTheSelectedCommand() {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val scheduler = TestCoroutineScheduler()
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(scheduler))
         val session = ScriptedSession()
-        val terminal = TerminalScreenState(session, scope)
+        val terminal = TerminalScreenState(session, scope, nowMillis = { scheduler.currentTime })
         val esc = Char(0x1b)
         val bel = Char(0x07)
         val failure = "$esc]133;A$bel$ $esc]133;B${bel}false$esc]133;C$bel$esc]133;D;1$bel"
         session.print("$failure\r\n$failure")
         var selected: app.skerry.shared.terminal.ShellCommandMark? = null
         try {
+            // Publish the scripted marks before the first composition: model readiness on a
+            // background dispatcher does not mean the gutter has entered the semantics tree.
+            scheduler.runCurrent()
+            assertEquals(listOf(0, 1), terminal.commandMarks.map { it.promptRow })
+            val first = terminal.commandMarks.first()
             runForm({
                 Box(Modifier.size(100.dp)) {
                     CommandMarkGutter(terminal, cellHeightPx = 40f, scrollPx = { 0f },
@@ -120,15 +130,15 @@ class FailedCommandExplanationDialogTest {
                         modifier = Modifier.testTag("failed-command-gutter"), onExplain = { selected = it })
                 }
             }) {
-                waitUntil("both failed markers appeared") { terminal.commandMarks.size == 2 }
-                val first = terminal.commandMarks.first()
-                assertEquals(listOf(0, 1), terminal.commandMarks.map { it.promptRow })
                 // A square fills y=6.8..33.2; y=28 is inside the first marker, not the next row.
                 onNodeWithTag("failed-command-gutter").performTouchInput { longClick(Offset(center.x, 28f)) }
                 waitForIdle()
                 assertEquals(first, selected)
             }
-        } finally { scope.cancel() }
+        } finally {
+            scope.cancel()
+            scheduler.runCurrent()
+        }
     }
 
     @Test fun phoneWidthPreviewKeepsTheSendAndCancelActionsVisible() {

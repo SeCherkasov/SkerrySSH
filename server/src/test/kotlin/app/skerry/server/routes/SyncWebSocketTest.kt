@@ -10,10 +10,13 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.testing.testApplication
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
+import io.ktor.websocket.FrameTooBigException
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
+import org.slf4j.Logger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -51,6 +54,19 @@ class SyncWebSocketTest {
     @Test
     fun `oversized client frame closes the session instead of being buffered`() = testApplication {
         val services = testServices()
+        val rejectedSize = CompletableDeferred<Long>()
+        environment {
+            val delegate = log
+            log = object : Logger by delegate {
+                override fun error(message: String?, cause: Throwable?) {
+                    if (cause is FrameTooBigException) {
+                        rejectedSize.complete(cause.frameSize)
+                    } else {
+                        delegate.error(message, cause)
+                    }
+                }
+            }
+        }
         application { configureServer(services) }
         val client = createClient {
             install(ContentNegotiation) { json() }
@@ -60,11 +76,15 @@ class SyncWebSocketTest {
 
         client.webSocket("/sync", request = { bearerAuth(tokens.accessToken) }) {
             withTimeout(2_000) { services.notifier.subscriptions.first { it >= WS_SUBSCRIPTIONS } }
-            // The protocol is server-push only: the client never has a reason to send a large
-            // frame, so anything above the frame cap must terminate the session, not buffer.
-            send(Frame.Text("x".repeat(1024 * 1024)))
+            // One byte over the server's 4096-byte limit.
+            send(Frame.Text("x".repeat(4097)))
             val reason = withTimeout(2_000) { closeReason.await() }
-            assertEquals(CloseReason.Codes.TOO_BIG.code, reason?.code)
+            // Ktor's in-memory transport can report 1006 if it shuts down before the client
+            // reads the close frame. Always verify the server rejected this exact frame.
+            assertEquals(4097L, withTimeout(2_000) { rejectedSize.await() })
+            if (reason?.code?.toInt() != 1006) {
+                assertEquals(CloseReason.Codes.TOO_BIG.code, reason?.code)
+            }
         }
 
         withTimeout(2_000) { services.notifier.subscriptions.first { it == 0 } }

@@ -10,7 +10,6 @@ import java.io.PipedOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -78,7 +77,6 @@ class SerialTransportTest {
             handle.close()
             shell.output.collect { }
         }
-        assertTrue(true) // reaching here means the flow completed instead of hanging
         conn.disconnect()
     }
 
