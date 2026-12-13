@@ -39,6 +39,7 @@ import app.skerry.ui.known.KnownHostStatus
 import app.skerry.ui.known.KnownHostsController
 import app.skerry.ui.known.TrustCaDialog
 import app.skerry.ui.known.TrustedCaController
+import app.skerry.ui.known.endpointLabel
 import app.skerry.ui.known.shortFingerprint
 import app.skerry.ui.generated.resources.Res
 import app.skerry.ui.generated.resources.lib_ca_add
@@ -214,7 +215,7 @@ private fun LiveMobileKnownBody(controller: KnownHostsController, mono: FontFami
 private fun LiveKnownRow(entry: KnownHostEntry, mono: FontFamily, onForget: () -> Unit) {
     var menuOpen by remember(entry.host.host, entry.host.port, entry.host.keyType) { mutableStateOf(false) }
     KnownRowContent(
-        name = entry.host.host,
+        name = entry.host.endpointLabel(),
         subtitle = mobileKnownSubtitle(entry),
         status = entry.status,
         mono = mono,
@@ -222,7 +223,7 @@ private fun LiveKnownRow(entry: KnownHostEntry, mono: FontFamily, onForget: () -
     )
     if (menuOpen) {
         MobileActionSheet(
-            title = entry.host.host,
+            title = entry.host.endpointLabel(),
             subtitle = mobileKnownSubtitle(entry),
             actions = listOf(
                 MobileSheetAction(stringResource(Res.string.lib_known_forget_key), onClick = onForget, icon = "delete", danger = true),
