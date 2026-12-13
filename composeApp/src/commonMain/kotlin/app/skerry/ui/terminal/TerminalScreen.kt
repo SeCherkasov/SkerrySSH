@@ -1,15 +1,10 @@
 package app.skerry.ui.terminal
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
-import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -22,25 +17,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -50,37 +40,18 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.PointerType
-import androidx.compose.ui.input.pointer.areAnyPressed
-import androidx.compose.ui.input.pointer.isAltPressed
-import androidx.compose.ui.input.pointer.isCtrlPressed
-import androidx.compose.ui.input.pointer.isSecondaryPressed
-import androidx.compose.ui.input.pointer.isShiftPressed
-import androidx.compose.ui.input.pointer.isTertiaryPressed
-import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalTextToolbar
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import app.skerry.shared.ssh.PtySize
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -89,95 +60,59 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.skerry.shared.terminal.CursorShape
-import app.skerry.shared.terminal.MouseButton
-import app.skerry.shared.terminal.MouseEventType
-import app.skerry.shared.terminal.MouseTracking
+import app.skerry.shared.ssh.PtySize
 import app.skerry.shared.terminal.TermCell
-import app.skerry.shared.terminal.TermStyle
-import app.skerry.shared.terminal.highlight.HighlightKind
-import app.skerry.shared.terminal.highlight.applyTo
-import app.skerry.shared.terminal.TerminalPos
-import app.skerry.shared.terminal.searchTerminal
 import app.skerry.shared.terminal.TerminalState
 import app.skerry.ui.app.LocalUserActivity
 import app.skerry.ui.design.ClaimKeyboard
 import app.skerry.ui.design.ImeFunnelField
+import app.skerry.ui.design.StatusAnnouncer
 import app.skerry.ui.design.sanitizeServerText
+import app.skerry.ui.generated.resources.Res
+import app.skerry.ui.generated.resources.failed_command_action
+import app.skerry.ui.generated.resources.term_copy_failed
+import app.skerry.ui.generated.resources.term_copy_selection
+import app.skerry.ui.generated.resources.term_copy_succeeded
+import app.skerry.ui.generated.resources.term_input_rejected
+import app.skerry.ui.generated.resources.term_jump_announced
+import app.skerry.ui.generated.resources.term_jump_announced_exit
+import app.skerry.ui.generated.resources.term_jump_none
 import app.skerry.ui.generated.resources.term_keyboard_input
+import app.skerry.ui.generated.resources.term_mark_select_next
+import app.skerry.ui.generated.resources.term_mark_select_prev
+import app.skerry.ui.generated.resources.term_open_path_in_files
+import app.skerry.ui.generated.resources.term_output_accessibility_label
+import app.skerry.ui.generated.resources.term_read_next_selected_text
+import app.skerry.ui.generated.resources.term_read_selected_text_from_start
+import app.skerry.ui.generated.resources.term_select_last_output_line
+import app.skerry.ui.generated.resources.term_select_line_at_cursor
+import app.skerry.ui.generated.resources.term_select_previous_output_line
+import app.skerry.ui.generated.resources.term_select_word_at_cursor
+import app.skerry.ui.generated.resources.term_selected_text
+import app.skerry.ui.generated.resources.term_selected_text_end
+import app.skerry.ui.generated.resources.term_selected_text_more
+import app.skerry.ui.generated.resources.term_sudo_offer
+import app.skerry.ui.generated.resources.terminal_reverse_search_no_matches
+import app.skerry.ui.generated.resources.terminal_reverse_search_prompt
+import app.skerry.ui.theme.Skerry
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
 import org.jetbrains.compose.resources.stringResource
-import app.skerry.ui.design.StatusAnnouncer
-import app.skerry.ui.generated.resources.Res
-import app.skerry.ui.generated.resources.terminal_reverse_search_no_matches
-import app.skerry.ui.generated.resources.terminal_reverse_search_prompt
-import app.skerry.ui.generated.resources.term_jump_announced
-import app.skerry.ui.generated.resources.term_jump_announced_exit
-import app.skerry.ui.generated.resources.term_jump_none
-import app.skerry.ui.generated.resources.failed_command_action
-import app.skerry.ui.generated.resources.term_select_word_at_cursor
-import app.skerry.ui.generated.resources.term_select_line_at_cursor
-import app.skerry.ui.generated.resources.term_select_last_output_line
-import app.skerry.ui.generated.resources.term_select_previous_output_line
-import app.skerry.ui.generated.resources.term_output_accessibility_label
-import app.skerry.ui.generated.resources.term_copy_selection
-import app.skerry.ui.generated.resources.term_copy_failed
-import app.skerry.ui.generated.resources.term_copy_succeeded
-import app.skerry.ui.generated.resources.term_selected_text
-import app.skerry.ui.generated.resources.term_selected_text_more
-import app.skerry.ui.generated.resources.term_selected_text_end
-import app.skerry.ui.generated.resources.term_read_next_selected_text
-import app.skerry.ui.generated.resources.term_read_selected_text_from_start
-import app.skerry.ui.generated.resources.term_open_path_in_files
-import app.skerry.ui.generated.resources.term_mark_select_next
-import app.skerry.ui.generated.resources.term_mark_select_prev
-import app.skerry.ui.generated.resources.term_input_rejected
-import app.skerry.ui.generated.resources.term_sudo_offer
-import app.skerry.ui.theme.Skerry
-
-/** Max gap (ms) between clicks to count as double/triple click. */
-private const val DOUBLE_CLICK_MS = 350
-
-/** Cursor blink half-period (ms), matching xterm's ~530ms phase. */
-private const val CURSOR_BLINK_MS = 530L
-
-/**
- * Cells the link-underline passes (4-6) must not paint: an app underline is already there (no
- * double line), or the cell is concealed (SGR 8) and the underline would trace the hidden run.
- */
-private fun TermCell.blocksLinkUnderline(): Boolean = style.underline || style.hidden
-
-/** Rows the glyph-run cache may hold - several draw windows; see the cache's comment. */
-private const val GLYPH_RUN_CACHE_ROWS = 512
-
-/**
- * Glyph runs the cache may hold across all rows. A row of alternating colors is a run per cell, so
- * the row cap alone would let a wide screen of them keep hundreds of thousands of runs and layouts.
- */
-private const val GLYPH_RUN_CACHE_RUNS = 16_384
 
 // Test-only counter of TerminalScreen body executions (single-threaded: composition or the
 // sequential test JVM; revisit before enabling parallel test execution). Pins that the cursor
 // blink repaints its overlay without recomposing the screen.
 internal var terminalScreenCompositions = 0
 
-private const val PADDING_DP = 14
+internal const val PADDING_DP = 14
 // Longest command text the jump announcement quotes — a screen reader reads it aloud whole.
 private const val MAX_JUMP_ANNOUNCE_CHARS = 80
 // Number of history matches shown at once in the reverse-search (Ctrl-R) overlay.
 private const val REVERSE_SEARCH_ROWS = 6
-
-/** Radius of the touch selection handle's dot, and its finger hit-test radius. */
-private const val HANDLE_RADIUS_DP = 7
-private const val HANDLE_TOUCH_RADIUS_DP = 22
 
 /**
  * One consistent settled-screen read for the auto-fit machine (see the convergence effect in
@@ -232,11 +167,6 @@ fun TerminalScreen(
     // Terminal color theme (Appearance settings): background/text/ANSI/cursor accent. Read live by
     // Box background, textStyle, cellBgColor, cursor, and selection below.
     val termTheme = LocalTerminalTheme.current
-    val cursorBg = termTheme.cursor
-    val cursorFg = termTheme.cursorText
-    val selectionBg = termTheme.selection
-    val selectedDefault = selectionBg.compositeOver(termTheme.background)
-    val handleColor = termTheme.cursor
     val mono = rememberTerminalFontFamily(appearance.font)
     val density = LocalDensity.current
     // Soft-keyboard input is invisible to the vault gate's own input modifier — reported here.
@@ -305,10 +235,6 @@ fun TerminalScreen(
     val clipboard = rememberSystemClipboard()
     val clipboardScope = rememberCoroutineScope()
     val textToolbar = LocalTextToolbar.current
-    val uriHandler = LocalUriHandler.current
-    // Soft keyboard controller: shown explicitly on touch since requestFocus() on an already-focused
-    // hidden field is a no-op (focus remains after hiding, so the keyboard would not reappear).
-    val keyboard = LocalSoftwareKeyboardController.current
     var layoutCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     // Shell-integration jump strings, resolved once: the announcement template for
@@ -361,29 +287,11 @@ fun TerminalScreen(
         stringResource(Res.string.term_copy_succeeded, copiedNonce)
     } else ""
 
-    // Ctrl+hover over a link shows the hand cursor (VS Code style). hoverPos is the last cell the
-    // pointer was over (null when it left the terminal); linkHover drives the cursor icon and is
-    // recomputed both on pointer move and on Ctrl press/release so the cursor toggles without moving.
-    var hoverPos by remember { mutableStateOf<TerminalPos?>(null) }
-    var linkHover by remember { mutableStateOf(false) }
-    // File paths get no underline at rest — a directory listing would turn into a wall of lines —
-    // so the affordance appears only under the pointer while Ctrl is held, like an editor's go-to.
-    var hoveredPath by remember { mutableStateOf<HoveredPath?>(null) }
-
-    // Mouse click counting for double (word) / triple (line) selection: tracks time and position of
-    // the previous click; a repeat in the same cell within the threshold increments the count.
-    // Keyed on state so the counter resets on tab switch; otherwise the first click on a new tab at
-    // the same position within the threshold would be miscounted as a double/triple click.
-    var clickCount by remember(state) { mutableStateOf(0) }
-    var lastClickMark by remember(state) { mutableStateOf<TimeMark?>(null) }
-    var lastClickPos by remember(state) { mutableStateOf<TerminalPos?>(null) }
-
     // Monospace cell size in pixels is the single source of truth for geometry: glyphs, background,
     // selection, cursor, mouse, and handles are all derived from it via col*cellWidth /
     // row*cellHeight, so everything stays consistent across fonts and system scale.
     val metrics = remember(textStyle, density) { terminalMetrics(measurer, textStyle, density) }
-    val handleRadiusPx = with(density) { HANDLE_RADIUS_DP.dp.toPx() }
-    val handleTouchRadiusPx = with(density) { HANDLE_TOUCH_RADIUS_DP.dp.toPx() }
+    val hover = remember(state, metrics, onOpenPath != null) { TerminalHover(state, onOpenPath != null) }
 
     // Who may type here, for [ClaimKeyboard] — which owns the rest of the rules (modals, the
     // window, chrome handing the keyboard back). Touch is excluded on purpose: on [imeInput] the
@@ -551,34 +459,10 @@ fun TerminalScreen(
         }
     }
 
-    // Cursor blink phase: with blink on, toggle a boolean once per half-period; otherwise the cursor
-    // stays solid. The cursor is drawn as an overlay (see below), so blinking repaints only a small
-    // Canvas, not the whole screen text.
-    // A State object, not a delegated property: the blink phase is read ONLY inside the cursor
-    // overlay's draw lambda, so each 530ms toggle invalidates that one small canvas's draw and
-    // never recomposes this screen - a composition-time read here made every idle pane recompose
-    // twice a second, per pane, focused or not.
-    val blinkOn = remember { mutableStateOf(true) }
-    LaunchedEffect(state.cursorBlink, state.cursorVisible, closed) {
-        if (!state.cursorBlink || !state.cursorVisible || closed) {
-            blinkOn.value = true
-            return@LaunchedEffect
-        }
-        while (true) {
-            blinkOn.value = true
-            delay(CURSOR_BLINK_MS)
-            blinkOn.value = false
-            delay(CURSOR_BLINK_MS)
-        }
-    }
-    val cursorComposed = sized && !closed && state.cursorVisible
-
     // A single state snapshot per recomposition: both the text overlay and the cursor overlay read the
     // same screen/cursor — otherwise the snapshot could diverge between the two draw passes (cursor at a
     // new position on the old grid). Compose repaints both on the next publish (snapshotVersion).
     val screen = state.screen
-    val cursorRow = state.cursorRow
-    val cursorCol = state.cursorCol
 
     // Bottom scroll slack: a grid of rows rows is shorter than the viewport by the remainder of its
     // height divided by a row (floor in gridSizeFor). Without compensation, scrolling down lets the last
@@ -598,84 +482,7 @@ fun TerminalScreen(
     // The Text underlay itself is invisible: it sets the input/IME area and focus — glyphs are drawn by a separate overlay (below).
     val structural = remember { AnnotatedString("") }
 
-    // Glyph styles depend on the base style, palette, theme and pixel density. The bounded cache
-    // also owns the row-layout generation: eviction keeps its identity, input changes replace it.
-    // Per-style/category lookup avoids allocating derived TermStyles on hits; session switches
-    // drop the old session's styles even if the font and palette happen to match.
-    val glyphStyleCache = remember(state, textStyle, state.palette, termTheme, density) {
-        GlyphStyleCache()
-    }
-
-    // textStyle-derived styles are computed once per font/theme change, not in the draw phase: the
-    // cursor overlay repaints every blink half-period, where copy() would allocate a new TextStyle per
-    // frame; likewise for the suggestion "ghost" and the invisible Text underlay.
     val structuralStyle = remember(textStyle) { textStyle.copy(color = Color.Transparent) }
-    val cursorGlyphStyle = remember(textStyle, termTheme) { textStyle.copy(color = cursorFg) }
-    // "Ghost" — a muted theme text color (not a hardcoded light one): on light themes (Solarized Light)
-    // a translucent white on a cream background was invisible.
-    val ghostStyle = remember(textStyle, termTheme) { textStyle.copy(color = termTheme.foreground.copy(alpha = 0.45f)) }
-
-    // The PathEffect for dotted/dashed underline depends only on cell height (constant at a fixed font)
-    // — compute it once, not per underlined run in the draw phase.
-    val underlineEffects = remember(metrics) {
-        val t = (metrics.cellHeight / 14f).coerceAtLeast(1f)
-        UnderlineEffects(
-            dotted = PathEffect.dashPathEffect(floatArrayOf(t, t)),
-            dashed = PathEffect.dashPathEffect(floatArrayOf(t * 4f, t * 3f)),
-        )
-    }
-
-    fun cellAt(x: Float, y: Float) = cellAtOffset(x, y, metrics)
-
-    // Pointer coordinate → cell by plain arithmetic: pointerInput is after verticalScroll and padding,
-    // so offset is already in content coordinates (with scroll, without padding). Column/row are clamped
-    // to the actual grid so selection doesn't run past it.
-    fun posAt(x: Float, y: Float): TerminalPos {
-        val p = cellAt(x, y)
-        // A fresh snapshot (gestures run outside recomposition), not a captured composition-local.
-        val snap = state.screen
-        if (snap.isEmpty()) return p
-        val row = p.row.coerceIn(0, snap.lastIndex)
-        return TerminalPos(row, p.col.coerceIn(0, snap[row].size))
-    }
-
-    // Is there an openable link (OSC 8 or bare text URL) under this cell? Shares [openableLinkAt]
-    // with the Ctrl+click handler, so the hand cursor appears exactly where a click would open.
-    fun linkUnderPos(pos: TerminalPos): Boolean =
-        openableLinkAt(state.screen, pos.row, pos.col) != null
-
-    // The file-path span under this cell, or null. Only consulted after [linkUnderPos] says no: a
-    // URL always wins, so a path is never offered where a link would open instead.
-    fun filePathUnderPos(pos: TerminalPos): TextLinkSpan? {
-        if (onOpenPath == null) return null
-        val row = state.screen.getOrNull(pos.row) ?: return null
-        return filePathSpanAt(row, pos.col)
-    }
-
-    // Recomputes both Ctrl+hover affordances (hand cursor, path underline) for [pos]. Called on
-    // pointer move and on Ctrl press/release, so the cursor toggles without moving the mouse.
-    fun updateHoverAffordance(pos: TerminalPos, ctrl: Boolean) {
-        val onLink = ctrl && linkUnderPos(pos)
-        val path = if (ctrl && !onLink) filePathUnderPos(pos) else null
-        hoveredPath = path?.let { HoveredPath(pos.row, it) }
-        linkHover = onLink || path != null
-    }
-
-    // Mouse report to the application by pointer coordinates. Pixels come from the same content
-    // coordinate system as posAt (after verticalScroll/padding) and are passed separately — encodeMouseReport
-    // uses them only in SGR-Pixels (1016); in cell modes they're ignored.
-    fun reportMouseAt(
-        button: MouseButton,
-        type: MouseEventType,
-        x: Float,
-        y: Float,
-        shift: Boolean = false,
-        alt: Boolean = false,
-        ctrl: Boolean = false,
-    ): Boolean = state.reportMouse(
-        button, type, posAt(x, y), shift, alt, ctrl,
-        x.toInt().coerceAtLeast(0), (y - state.historyRows * metrics.cellHeight).toInt().coerceAtLeast(0),
-    )
 
     // try/catch per clipboard coroutine: the scope from rememberCoroutineScope carries a regular Job (not
     // a Supervisor), so an unhandled exception in one operation would cancel the whole scope and kill
@@ -797,207 +604,8 @@ fun TerminalScreen(
     }
 
     Box(modifier.onSizeChanged { viewportSize = it }.background(termTheme.background)) {
-      // The whole visible screen is drawn by a single per-cell overlay on the monospace grid (not a
-      // flowing Text): cell backgrounds across the full row width (including TUI trailing reverse-spaces),
-      // the selection highlight, and the glyphs — each at its column `col*cellWidth`. This way wide
-      // characters (CJK, emoji) and their continuation cells hold the grid, and cursor/mouse/handles (same
-      // arithmetic) match it. Geometry like the cursor: same padding and scroll offset. The Text below is
-      // an invisible underlay (height for scroll + input capture).
       if (sized && screen.isNotEmpty()) {
-          val sel = state.selection
-          val palette = state.palette // OSC 4/104 index overrides; empty — theme defaults
-          // Search hits are found for the visible rows only, not taken from the state's match list:
-          // that list is rebuilt on a throttle (a pass over a 50 000-row scrollback is expensive),
-          // so during streaming output it can lag by a snapshot — and a highlight painted from
-          // stale rows would sit on the wrong lines. Rescanning ~50 rows per change is cheap.
-          val currentHit = state.search.currentMatch
-          // The same window the draw loop below walks, so a hit on the partly visible slack row is
-          // highlighted too. derivedStateOf, not a plain read of scroll.value: this sits in
-          // composition, and the raw value changes every pixel of a drag — the window changes per row.
-          // Keys use the content VERSION, not the list: a remember key compares with equals(), and
-          // a structural list compare walks the scrollback on the Main thread on every publish.
-          // `state` stays in every version-keyed remember: the version is monotonic per EMULATOR,
-          // and an in-place session switch (mobile keeps the composition slot) could land on a
-          // coinciding counter — the state reference restores the per-session scope the screen
-          // instance used to provide.
-          val screenVersion = state.screenContentVersion
-          val searchWindow by remember(state, metrics, viewportSize, screenVersion) {
-              derivedStateOf {
-                  visibleRowWindow(scroll.value.toFloat(), viewportSize.height.toFloat(), metrics.cellHeight, screen.size)
-              }
-          }
-          // The viewport bottom is what an incremental search re-selects around, and only the render
-          // layer knows the scroll position — so it keeps the state's anchor current.
-          LaunchedEffect(state, searchWindow) { state.search.setAnchorRow(searchWindow.last) }
-          val hitsByRow = remember(
-              state, screenVersion, state.search.query, state.search.caseSensitive, state.search.regex, searchWindow,
-          ) {
-              val query = state.search.query
-              if (query.isNullOrEmpty()) {
-                  emptyMap()
-              } else {
-                  searchTerminal(
-                      screen = screen,
-                      query = query,
-                      caseSensitive = state.search.caseSensitive,
-                      regex = state.search.regex,
-                      fromRow = searchWindow.first,
-                      toRow = searchWindow.last + 1,
-                  ).matches.groupBy { it.row }
-              }
-          }
-          val highlightByRow = rememberRowHighlights(state, screen, searchWindow)
-          val linkScanCache = remember(state) { LinkScanCache() }
-          // Plain-text URLs for the visible window: a URL cut by a soft wrap spans several rows,
-          // and its chain is matched once; unchanged blocks survive publishes. Outside the draw
-          // phase like hitsByRow above - computed inline it re-flattened and
-          // re-regexed the same rows on every repaint, sixty times a second during a scroll drag.
-          // searchWindow contains the draw window (unpadded viewport height); a fast drag inherits the known,
-          // self-healing one-frame race as the search highlight - not new here; clicks resolve
-          // links from a fresh snapshot, never from this map.
-          val linksByRow = remember(state, screenVersion, searchWindow) {
-              linkScanPasses++
-              linkSpansByRow(screen, searchWindow, linkScanCache)
-          }
-          // Glyph runs and layouts per row, kept across publishes for the rows that did not change
-          // (see RowRenderCache): segmentation is O(row) with a per-run allocation, and laying out
-          // every run of every row again on each publish is most of what a streaming frame costs.
-          // The highlight instance is part of an entry's validity — a rebuilt highlight (cursor
-          // move through the live line) must re-segment its row.
-          val rowRenderCache = remember(state) { RowRenderCache(GLYPH_RUN_CACHE_ROWS, GLYPH_RUN_CACHE_RUNS) }
-          val graphics = LocalGraphicsContext.current
-          val rowDrawingCache = remember(state, graphics, glyphStyleCache, metrics) { RowDrawingCache(graphics) }
-          DisposableEffect(rowDrawingCache) { onDispose { rowDrawingCache.close() } }
-          // clipToBounds after padding: the scrollback row at the scroll boundary is drawn at top=-chh and
-          // would otherwise spill into the top padding zone (desktop has no default clip, unlike Android)
-          // — after `clear` the command row would peek there. The clip cuts it at the content edge.
-          Canvas(Modifier.fillMaxSize().padding(PADDING_DP.dp).clipToBounds()) {
-              val scrollPx = scroll.value.toFloat()
-              val cw = metrics.cellWidth
-              val chh = metrics.cellHeight
-              // Only the rows intersecting the viewport (±1 row of slack; clipToBounds cuts the
-              // spill): walking all of scrollback per repaint is O(history) of wasted work
-              // whenever output streams while the user sits scrolled up in history. The search
-              // highlight above derives its window from the same helper.
-              val drawWindow = visibleRowWindow(scrollPx, size.height, chh, screen.size)
-              val windowCells = (drawWindow.last - drawWindow.first + 1) * (screen.firstOrNull()?.size ?: 0)
-              val start = sel?.start
-              val end = sel?.end
-              rowDrawingCache.retain(drawWindow)
-              rowRenderCache.fitWindow(windowCells)
-              glyphStyleCache.fitWindow(windowCells)
-              for (r in drawWindow) {
-                  val top = r * chh - scrollPx
-                  val row = screen[r]
-                  // 1) Cell backgrounds — collapse same-color runs; stretch the trailing run to the viewport edge.
-                  var defaultBackground = termTheme.background.alpha == 1f
-                  var c = 0
-                  while (c < row.size) {
-                      val color = cellBgColor(row[c].style, palette, termTheme)
-                      if (color == null) { c++; continue }
-                      defaultBackground = false
-                      val s = c; c++
-                      while (c < row.size && cellBgColor(row[c].style, palette, termTheme) == color) c++
-                      val left = s * cw
-                      val right = if (c >= row.size) size.width else c * cw
-                      drawRect(color, topLeft = Offset(left, top), size = Size(right - left, chh))
-                  }
-                  // Linear selection spans at most one interval per row. On plain rows the
-                  // backdrop is known, so blend once instead of reading every selected pixel.
-                  if (start != null && end != null && r in start.row..end.row) {
-                      val from = if (r == start.row) start.col.coerceIn(0, row.size) else 0
-                      val to = if (r == end.row) end.col.coerceIn(0, row.size) else row.size
-                      if (to > from) drawRect(
-                          if (defaultBackground) selectedDefault else selectionBg,
-                          topLeft = Offset(from * cw, top), size = Size((to - from) * cw, chh),
-                      )
-                  }
-                  // 2b) Search hits — over the background like the selection, under the glyphs. The
-                  // selected hit is washed stronger so it is findable among the others.
-                  hitsByRow[r]?.forEach { hit ->
-                      val left = hit.startCol * cw
-                      drawRect(
-                          if (hit == currentHit) termTheme.searchCurrentMatch else termTheme.searchMatch,
-                          topLeft = Offset(left, top),
-                          size = Size((hit.endCol - hit.startCol) * cw, chh),
-                      )
-                  }
-                  // 3) Glyphs — segment the row into runs (see glyphRuns): consecutive same-style ASCII
-                  // cells are drawn with one drawText (the fast monospace case), while each non-ASCII glyph
-                  // (mc box-drawing, CJK, symbols) is drawn at its own column separately: a fallback font
-                  // gives a non-cellWidth advance, and a long run would accumulate drift (ragged box
-                  // horizontals, colored rows sliding). A wide cell — span=2.
-                  val rowEntry = rowRenderCache.entry(r, row, highlightByRow[r])
-                  translate(top = top) {
-                      rowDrawingCache.draw(r, rowEntry, this, IntSize(size.width.roundToInt(), chh.roundToInt())) {
-                          val runs = rowEntry.runs
-                          for (i in runs.indices) {
-                              val run = runs[i]
-                              val x = run.col * cw
-                              if (run.text.isNotBlank()) {
-                                  val style = glyphStyleCache.style(run.style, run.kind) {
-                                      run.kind.applyTo(run.style).toGlyphStyle(textStyle, palette, termTheme)
-                                  }
-                                  val layout = rowEntry.layout(i, glyphStyleCache)
-                                      ?: measureGlyphText(measurer, run.text, style).also { rowEntry.storeLayout(i, it) }
-                                  drawText(layout, color = style.color, topLeft = Offset(x, 0f))
-                              }
-                              // Draw the underline across the full run width, including under spaces (like xterm).
-                              if (run.style.underline) drawCellUnderline(run.style, x, 0f, run.span * cw, chh, palette, underlineEffects, termTheme)
-                          }
-                      }
-                  }
-                  // 4) Hyperlinks (OSC 8) are underlined in a separate pass — runs of adjacent cells with
-                  // one URI; skip those already underlined by the app (SGR) to avoid duplicating. Only
-                  // a URI Ctrl+click would open: a file:// link is a path, underlined on hover (pass 6).
-                  var h = 0
-                  while (h < row.size) {
-                      val uri = row[h].hyperlink
-                      if (uri == null) { h++; continue }
-                      val from = h
-                      while (h < row.size && row[h].hyperlink == uri) h++
-                      val to = h
-                      if (!isSafeLinkUri(uri)) continue
-                      // blocksLinkUnderline skips concealed cells (SGR 8) in all three link passes:
-                      // LINK_UNDERLINE_STYLE carries its own color and hidden=false, so it bypasses
-                      // underlineDrawColor's hidden gate and would trace the hidden run's position.
-                      // Hit-testing refuses them too (openableLinkAt / filePathSpanAt).
-                      var k = from
-                      while (k < to) {
-                          if (row[k].blocksLinkUnderline()) { k++; continue } // app already underlines — don't duplicate
-                          val runStart = k
-                          while (k < to && !row[k].blocksLinkUnderline()) k++
-                          drawCellUnderline(LINK_UNDERLINE_STYLE, runStart * cw, top, (k - runStart) * cw, chh, palette, underlineEffects, termTheme)
-                      }
-                  }
-                  // 5) Plain-text URLs (no OSC 8) — http(s)/ftp printed as bare text (MOTD, curl output)
-                  // are underlined like hyperlinks so Ctrl+click can open them; skip cells already
-                  // carrying an OSC 8 URI (pass 4) or an app underline (pass 3) to avoid a double line.
-                  // Spans come from the whole soft-wrap chain, so a URL cut at the right margin keeps
-                  // its underline on the row it continues on.
-                  for (link in linksByRow[r].orEmpty()) {
-                      var k = link.start
-                      while (k < link.endExclusive) {
-                          if (row[k].hyperlink != null || row[k].blocksLinkUnderline()) { k++; continue }
-                          val runStart = k
-                          while (k < link.endExclusive && row[k].hyperlink == null && !row[k].blocksLinkUnderline()) k++
-                          drawCellUnderline(LINK_UNDERLINE_STYLE, runStart * cw, top, (k - runStart) * cw, chh, palette, underlineEffects, termTheme)
-                      }
-                  }
-                  // 6) The file path under Ctrl+hover — underlined only while pointed at (unlike URLs,
-                  // which are always underlined): every second line of a listing holds a path, and
-                  // marking them all would read as noise rather than as an affordance.
-                  hoveredPath?.takeIf { it.row == r }?.let { hover ->
-                      var k = hover.span.start
-                      while (k < hover.span.endExclusive && k < row.size) {
-                          if (row[k].blocksLinkUnderline()) { k++; continue }
-                          val runStart = k
-                          while (k < hover.span.endExclusive && k < row.size && !row[k].blocksLinkUnderline()) k++
-                          drawCellUnderline(LINK_UNDERLINE_STYLE, runStart * cw, top, (k - runStart) * cw, chh, palette, underlineEffects, termTheme)
-                      }
-                  }
-              }
-          }
+          TerminalViewport(state, screen, metrics, scroll, viewportSize, textStyle, measurer, hover.hoveredPath)
       }
       // Keyboard focus sits on this wrapper rather than on the scrolling text inside it: a focusable
       // node within its own verticalScroll makes Compose scroll that container to "reveal" the node
@@ -1084,7 +692,7 @@ fun TerminalScreen(
               .onPreviewKeyEvent { event ->
                 // Toggle the link (hand) cursor as Ctrl is pressed/released without moving the mouse.
                 // Runs before the KeyDown guard so a Ctrl KeyUp also clears it. Never consumes the event.
-                hoverPos?.let { updateHoverAffordance(it, event.isCtrlPressed) }
+                hover.hoverPos?.let { hover.updateHoverAffordance(it, event.isCtrlPressed) }
                 // IME-owned printables are dropped here, at the very top: this is the one place the
                 // guard runs for every event shape the platform delivers.
                 //
@@ -1238,269 +846,10 @@ fun TerminalScreen(
             .height(contentHeight)
             .fillMaxWidth()
             .onGloballyPositioned { layoutCoords = it }
-            // Mouse wheel: when the app listens for the mouse — send a wheel report; in alt-screen without
-            // mouse tracking (less/man) — arrows (3 rows per "tick"), since there's no own scrollback.
-            // Intercept in the Initial pass and consume the event so verticalScroll doesn't jog scrollback;
-            // otherwise (primary buffer, no reporting) pass it through — the wheel scrolls scrollback normally.
-            // metrics in the keys: reportMouseAt computes the cell from geometry captured at loop start —
-            // without restarting after a font-size change, coordinates would use the old grid.
-            .pointerInput(state, closed, metrics) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (event.type != PointerEventType.Scroll || closed) continue
-                        val reporting = state.mouseTracking != MouseTracking.Off
-                        if (!reporting && !state.altScreen) continue
-                        val change = event.changes.firstOrNull() ?: continue
-                        val dy = change.scrollDelta.y
-                        if (dy != 0f) {
-                            val up = dy < 0f
-                            if (reporting) {
-                                reportMouseAt(if (up) MouseButton.WheelUp else MouseButton.WheelDown, MouseEventType.Press, change.position.x, change.position.y)
-                            } else {
-                                val seq = arrowSequence(if (up) ArrowKey.Up else ArrowKey.Down, state.applicationCursorKeys)
-                                repeat(3) { state.send(seq) }
-                            }
-                        }
-                        event.changes.forEach { it.consume() }
-                    }
-                }
-            }
-            // Hover reporting for AnyEvent (DEC 1003): the app wants motion events even with no button
-            // held. Send Move only on a cell change (button 3 = "not held" is set inside
-            // encodeMouseReport). Motion with a button held is Drag, reported by the gesture loops below
-            // (left — awaitEachGesture, middle/right — raw handler), so here we suppress events with any
-            // button held, else one motion frame would go out as both Move and Drag.
-            .pointerInput(state, closed, metrics) {
-                var lastHover: TerminalPos? = null
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        if (closed || state.mouseTracking != MouseTracking.AnyEvent) continue
-                        if (event.type != PointerEventType.Move || event.buttons.areAnyPressed) continue
-                        val change = event.changes.firstOrNull { !it.pressed } ?: continue
-                        val pos = posAt(change.position.x, change.position.y)
-                        if (pos != lastHover) {
-                            reportMouseAt(MouseButton.Left, MouseEventType.Move, change.position.x, change.position.y)
-                            lastHover = pos
-                        }
-                    }
-                }
-            }
-            // Link (hand) cursor on Ctrl+hover: track the hovered cell and whether an openable link sits
-            // under it. Independent of mouse-tracking mode — a local UI affordance, nothing is sent to
-            // the app. Ctrl press/release is handled in onPreviewKeyEvent using the tracked hoverPos.
-            .pointerInput(state, closed, metrics) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        when (event.type) {
-                            PointerEventType.Exit -> { hoverPos = null; linkHover = false; hoveredPath = null }
-                            PointerEventType.Move, PointerEventType.Enter -> {
-                                if (event.buttons.areAnyPressed) { linkHover = false; hoveredPath = null; continue }
-                                val change = event.changes.firstOrNull() ?: continue
-                                val pos = posAt(change.position.x, change.position.y)
-                                hoverPos = pos
-                                updateHoverAffordance(pos, event.keyboardModifiers.isCtrlPressed)
-                            }
-                            else -> {}
-                        }
-                    }
-                }
-            }
-            .pointerHoverIcon(if (linkHover) PointerIcon.Hand else PointerIcon.Default)
-            // Middle/right mouse buttons: awaitFirstDown (in the gesture below) reacts only to the primary
-            // (left) button, so middle/right clicks are caught here on raw events. With active mouse
-            // tracking — report press/release to the app; otherwise middle = paste (X11 PRIMARY selection
-            // with a clipboard fallback), right = copy the current selection to the clipboard.
-            .pointerInput(state, closed, metrics) {
-                var reported: MouseButton? = null
-                var lastPos: TerminalPos? = null
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.type == PointerType.Mouse } ?: continue
-                        if (closed) continue
-                        val mods = event.keyboardModifiers
-                        val shift = mods.isShiftPressed
-                        val reporting = state.mouseTracking != MouseTracking.Off && !shift
-                        val x = change.position.x
-                        val y = change.position.y
-                        val pos = posAt(x, y)
-                        when (event.type) {
-                            PointerEventType.Press -> {
-                                val btn = when {
-                                    event.buttons.isTertiaryPressed -> MouseButton.Middle
-                                    event.buttons.isSecondaryPressed -> MouseButton.Right
-                                    else -> null
-                                } ?: continue
-                                if (reporting) {
-                                    reportMouseAt(btn, MouseEventType.Press, x, y, shift, mods.isAltPressed, mods.isCtrlPressed)
-                                    reported = btn
-                                    lastPos = pos
-                                } else if (btn == MouseButton.Middle) {
-                                    // Middle click = PRIMARY paste (PRIMARY → in-app buffer → CLIPBOARD).
-                                    // Reading PRIMARY on Wayland is a subprocess, so the whole flow is async.
-                                    pastePrimaryOrClipboard()
-                                } else {
-                                    // Right click = copy the current selection to the clipboard (no paste —
-                                    // paste stayed on the middle button). No-op if nothing is selected. The
-                                    // selection isn't cleared so it can be copied again.
-                                    copySelection()
-                                }
-                                change.consume()
-                            }
-                            // Middle/right button drag (DEC 1002/1003): awaitFirstDown in the gesture below
-                            // reacts only to the primary button, so motion with middle/right held is tracked
-                            // here — report only on a cell change to avoid spamming.
-                            PointerEventType.Move -> reported?.let { btn ->
-                                // If the app disabled tracking (or Shift is held) mid-drag — stop reporting,
-                                // but still consume the event until the button is released.
-                                if (reporting && pos != lastPos) {
-                                    reportMouseAt(btn, MouseEventType.Drag, x, y, shift, mods.isAltPressed, mods.isCtrlPressed)
-                                    lastPos = pos
-                                }
-                                change.consume()
-                            }
-                            PointerEventType.Release -> reported?.let { btn ->
-                                if (reporting) {
-                                    reportMouseAt(btn, MouseEventType.Release, x, y, shift, mods.isAltPressed, mods.isCtrlPressed)
-                                }
-                                reported = null
-                                lastPos = null
-                                change.consume()
-                            }
-                            else -> {}
-                        }
-                    }
-                }
-            }
-            .pointerInput(state, metrics, funnelAvailable) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    textToolbar.hide()
-                    if (down.type == PointerType.Mouse) {
-                        // This handler restarts when the funnel mounts or unmounts: a click after
-                        // Find opens or the session closes must focus the grid, rather than request
-                        // focus through the field's detached requester.
-                        if (funnelAvailable && !isSoftKeyboardPlatform) imeFocusRequester.requestFocus()
-                        else focusRequester.requestFocus()
-                        val mods = currentEvent.keyboardModifiers
-                        val shift = mods.isShiftPressed
-                        // Left button with mouse tracking held: translate press/drag/release into reports
-                        // until released. (Middle/right are caught by the separate handler below —
-                        // awaitFirstDown reacts only to the primary button.) Shift forces selection.
-                        if (state.mouseTracking != MouseTracking.Off && !shift) {
-                            val ctrl = mods.isCtrlPressed
-                            val alt = mods.isAltPressed
-                            reportMouseAt(MouseButton.Left, MouseEventType.Press, down.position.x, down.position.y, shift, alt, ctrl)
-                            down.consume()
-                            var last = posAt(down.position.x, down.position.y)
-                            while (true) {
-                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                                    ?: continue
-                                if (change.pressed) {
-                                    val pos = posAt(change.position.x, change.position.y)
-                                    if (pos != last) {
-                                        // In Normal mode (1000) drag isn't reported — encodeMouseReport
-                                        // returns false and sends nothing; for 1002/1003 a report goes out.
-                                        reportMouseAt(MouseButton.Left, MouseEventType.Drag, change.position.x, change.position.y, shift, alt, ctrl)
-                                        last = pos
-                                    }
-                                    change.consume()
-                                } else {
-                                    reportMouseAt(MouseButton.Left, MouseEventType.Release, change.position.x, change.position.y, shift, alt, ctrl)
-                                    change.consume()
-                                    break
-                                }
-                            }
-                            return@awaitEachGesture
-                        }
-                        // Local selection. Click counter: 1 — drag selection, 2 — word, 3 — row.
-                        val pos = posAt(down.position.x, down.position.y)
-                        // Ctrl+click on a link — open the URI (don't start a selection). An OSC 8
-                        // hyperlink wins; otherwise fall back to a bare http(s)/ftp URL detected in the
-                        // row text. The URI comes from an untrusted server — open only safe web schemes,
-                        // blocking file:/javascript:/anything else that could harm locally.
-                        if (mods.isCtrlPressed) {
-                            val uri = openableLinkAt(state.screen, pos.row, pos.col)
-                            if (uri != null) {
-                                runCatching { uriHandler.openUri(uri) }
-                                down.consume()
-                                return@awaitEachGesture
-                            }
-                            // No URL here: a file path (bare, or a file:// link) opens in this
-                            // session's file panel. The path is server-controlled text, so it goes to
-                            // the SFTP pane (which only ever lists it), never to the platform URI handler.
-                            val path = filePathUnderPos(pos)
-                            if (path != null && onOpenPath != null) {
-                                onOpenPath(path.uri)
-                                down.consume()
-                                return@awaitEachGesture
-                            }
-                        }
-                        val multi = lastClickPos == pos &&
-                            lastClickMark?.let { it.elapsedNow() < DOUBLE_CLICK_MS.milliseconds } == true
-                        clickCount = if (multi) clickCount + 1 else 1
-                        lastClickMark = TimeSource.Monotonic.markNow()
-                        lastClickPos = pos
-                        when ((clickCount - 1) % 3) {
-                            1 -> state.selectWordAt(pos)   // double click — word
-                            2 -> state.selectLineAt(pos)   // triple click — row
-                            else -> {                       // single — drag selection
-                                state.beginSelection(pos)
-                                val dragged = drag(down.id) { change ->
-                                    change.consume()
-                                    state.extendSelection(posAt(change.position.x, change.position.y))
-                                }
-                                if (!dragged || state.selection?.isEmpty != false) state.clearSelection()
-                            }
-                        }
-                        // A finished mouse selection becomes PRIMARY — the source for a middle click.
-                        publishPrimary()
-                    } else {
-                        // Touch: first — did the finger land on a handle of an existing selection? If so,
-                        // drag that edge (hold the other) — edge adjustment like in messengers; update the
-                        // "Copy" menu when done. Handle anchors and down.position are in the same content
-                        // coordinate system (pointerInput is after verticalScroll/padding), so compare directly.
-                        val sel = state.selection
-                        val handle = sel?.let { hitTestSelectionHandle(down.position, it, metrics, handleTouchRadiusPx) }
-                        if (handle != null) {
-                            drag(down.id) { change ->
-                                change.consume()
-                                val pos = posAt(change.position.x, change.position.y)
-                                if (handle == SelectionHandle.START) state.moveSelectionStart(pos)
-                                else state.moveSelectionEnd(pos)
-                            }
-                            if (state.selection?.isEmpty != false) state.clearSelection() else { showCopyMenu(); publishPrimary() }
-                            return@awaitEachGesture
-                        }
-                        // Otherwise split the gestures so tap-for-keyboard and long-press-for-selection
-                        // don't fight. Long press → selection mode (don't raise the keyboard); a short tap
-                        // → keyboard; finger movement goes to scrolling.
-                        val held = awaitLongPressOrCancellation(down.id)
-                        if (held != null) {
-                            // On hold, immediately select the word under the finger (like in messengers) —
-                            // selection and handles show instantly, no need to move the finger. A further
-                            // drag extends the edge from the word; raise the "Copy" menu at the end.
-                            state.selectWordAt(posAt(held.position.x, held.position.y))
-                            drag(held.id) { change ->
-                                change.consume()
-                                state.extendSelection(posAt(change.position.x, change.position.y))
-                            }
-                            if (state.selection?.isEmpty != false) state.clearSelection() else { showCopyMenu(); publishPrimary() }
-                        } else if (touchInput && funnelAvailable) {
-                            // Not a long press: if the finger is already released — it's a tap, raise the
-                            // keyboard; if still on screen (scrolling took the gesture) — leave it.
-                            val released = currentEvent.changes.none { it.id == down.id && it.pressed }
-                            if (released) {
-                                imeFocusRequester.requestFocus()
-                                keyboard?.show()
-                            }
-                        }
-                    }
-                }
-            },
+            .terminalGestures(
+                state, metrics, hover, closed, touchInput, funnelAvailable, focusRequester,
+                imeFocusRequester, onOpenPath, ::pastePrimaryOrClipboard, ::copySelection, ::publishPrimary, ::showCopyMenu,
+            ),
       )
       // Touch input: an invisible field captures soft-keyboard characters ([ImeFunnelField]), holding
       // no text of its own. Stood down while the search panel is open: two fields fighting over the
@@ -1542,59 +891,7 @@ fun TerminalScreen(
 
       }
 
-      // Cursor overlay over the text per the DECSCUSR shape. Block — fill the cell + redraw the char in
-      // a contrasting color; Underline — a bar at the bottom; Bar — a vertical line on the left. Geometry
-      // uses the same monospace metric as the text, offset by the scroll. The blink phase gates
-      // the DRAW, not the composition: the canvas stays composed while the cursor exists, and the
-      // 530ms toggle repaints only this overlay.
-      if (cursorComposed && screen.isNotEmpty()) {
-          val thickness = with(density) { 2.dp.toPx() }
-          // A concealed cell (SGR 8) must stay unreadable under the block cursor too: the text
-          // pass renders it transparent (TerminalGlyphs.toSpanStyle), and redrawing it here in
-          // the contrast color would reveal the one character the host asked to hide.
-          val glyph = screen.getOrNull(cursorRow)?.getOrNull(cursorCol)
-              ?.takeUnless { it.style.hidden }?.text
-          Canvas(Modifier.fillMaxSize().padding(PADDING_DP.dp)) {
-              if (!blinkOn.value) return@Canvas
-              val x = cursorCol * metrics.cellWidth
-              val y = cursorRow * metrics.cellHeight - scroll.value.toFloat()
-              when (state.cursorShape) {
-                  CursorShape.Block -> {
-                      drawRect(cursorBg, topLeft = Offset(x, y), size = Size(metrics.cellWidth, metrics.cellHeight))
-                      if (!glyph.isNullOrBlank()) {
-                          drawGlyphText(measurer, glyph, Offset(x, y), cursorGlyphStyle)
-                      }
-                  }
-                  CursorShape.Underline -> drawRect(
-                      cursorBg,
-                      topLeft = Offset(x, y + metrics.cellHeight - thickness),
-                      size = Size(metrics.cellWidth, thickness),
-                  )
-                  CursorShape.Bar -> drawRect(
-                      cursorBg,
-                      topLeft = Offset(x, y),
-                      size = Size(thickness, metrics.cellHeight),
-                  )
-              }
-          }
-      }
-
-      // Autocomplete "ghost": draw the suggestion tail in gray from the cursor position (fish/zsh-style).
-      // Same monospace geometry as the cursor; Tab (desktop) and the `tab` keycap (mobile) accept it.
-      // It continues what the cursor row shows, so text and ghost always read as one command. In
-      // alt-screen (vim/htop) there's no suggestion — [suggestionTail] is already cleared there.
-      if (!closed && screen.isNotEmpty()) {
-          Canvas(Modifier.fillMaxSize().padding(PADDING_DP.dp).clipToBounds()) {
-              // Tail and cursor are read here, in the draw phase, rather than in composition: the tail
-              // changes on each published snapshot and on Shift+Tab, and reading it above would
-              // recompose the whole terminal to repaint one overlay. Reading the cursor alongside it
-              // keeps both from the same snapshot even if one lands between composition and draw.
-              val ghost = state.suggestionTail ?: return@Canvas
-              val x = state.cursorCol * metrics.cellWidth
-              val y = state.cursorRow * metrics.cellHeight - scroll.value.toFloat()
-              drawGlyphText(measurer, ghost, Offset(x, y), ghostStyle)
-          }
-      }
+      TerminalCursor(state, screen, metrics, scroll, textStyle, measurer, sized, closed)
 
       // Reverse history search overlay (Ctrl-R): a bottom panel with the current query and matches
       // (selected — cyan). Enter inserts, Esc closes, another Ctrl-R/arrows page through.
@@ -1631,22 +928,7 @@ fun TerminalScreen(
           }
       }
 
-      // Touch selection handles ("drops" at the edges). Drawn only on the touch path ([touchInput]): the
-      // overlay is inside the same padding as the text, offset vertically by the current scroll so the
-      // handles stay on the selection edges while scrolling. On a mouse (desktop) there are none.
-      if (touchInput && !closed) {
-          val sel = state.selection
-          val anchors = sel?.takeIf { !it.isEmpty }?.let { selectionHandleAnchors(it, metrics) }
-          if (anchors != null) {
-              val (startAnchor, endAnchor) = anchors
-              Canvas(Modifier.fillMaxSize().padding(PADDING_DP.dp)) {
-                  val dy = -scroll.value.toFloat()
-                  drawSelectionHandle(startAnchor.copy(y = startAnchor.y + dy), handleRadiusPx, metrics.cellHeight, SelectionHandle.START, handleColor)
-                  drawSelectionHandle(endAnchor.copy(y = endAnchor.y + dy), handleRadiusPx, metrics.cellHeight, SelectionHandle.END, handleColor)
-              }
-          }
-      }
-
+      if (touchInput && !closed) TerminalHandles(state, metrics, scroll)
 
       // Command-mark gutter (OSC 133): the left padding strip, above the (input-only) text
       // underlay and below the overlays that follow. Composes nothing until the shell reports
