@@ -51,6 +51,9 @@ sealed interface ShareFrame {
      */
     class ControlRequest(val sender: Long) : ShareFrame
 
+    /** Whether this session can accept control requests at all; absent on older hosts. */
+    data class ControlPolicy(val requestsAllowed: Boolean) : ShareFrame
+
     /** Admission of one request. Old viewers ignore this optional frame; it never grants input. */
     data class ControlRequestAccepted(val requestId: Long) : ShareFrame
 
@@ -92,6 +95,7 @@ private const val TYPE_END: Byte = 4
 private const val TYPE_HELLO: Byte = 5
 private const val TYPE_CONTROL_REQUEST: Byte = 6
 private const val TYPE_CONTROL_STATE: Byte = 7
+private const val TYPE_CONTROL_POLICY: Byte = 8
 private const val TYPE_CONTROL_REQUEST_ACCEPTED: Byte = 9
 
 /** Account ids are capped like everywhere else; a longer one is a peer making things up. */
@@ -131,6 +135,7 @@ internal fun encodeShareFrame(frame: ShareFrame): ByteArray = when (frame) {
         byteArrayOf(TYPE_HELLO) + longBytes(frame.sender) + frame.accountId.take(MAX_ACCOUNT_CHARS).encodeToByteArray()
     is ShareFrame.ControlRequest -> byteArrayOf(TYPE_CONTROL_REQUEST) + longBytes(frame.sender)
     is ShareFrame.ControlRequestAccepted -> byteArrayOf(TYPE_CONTROL_REQUEST_ACCEPTED) + longBytes(frame.requestId)
+    is ShareFrame.ControlPolicy -> byteArrayOf(TYPE_CONTROL_POLICY, if (frame.requestsAllowed) 1 else 0)
     is ShareFrame.ControlState -> byteArrayOf(TYPE_CONTROL_STATE, if (frame.granted) 1 else 0)
 }
 
@@ -169,6 +174,10 @@ internal fun decodeShareFrame(plaintext: ByteArray): ShareFrame? {
         TYPE_CONTROL_REQUEST_ACCEPTED -> if (body.size != 8) null
             else ShareFrame.ControlRequestAccepted(readLong(body, 0))
         TYPE_CONTROL_REQUEST -> if (body.size != 8) null else ShareFrame.ControlRequest(readLong(body, 0))
+        TYPE_CONTROL_POLICY -> {
+            if (body.size != 1 || (body[0] != 0.toByte() && body[0] != 1.toByte())) null
+            else ShareFrame.ControlPolicy(body[0] == 1.toByte())
+        }
         TYPE_CONTROL_STATE -> if (body.size != 1) null else ShareFrame.ControlState(body[0] == 1.toByte())
         else -> null
     }

@@ -324,6 +324,7 @@ private fun WatchedSessionButton(
     var open by remember(viewer) { mutableStateOf(false) }
     val granted by viewer.controlGranted.collectAsState()
     val asked by viewer.controlRequestPending.collectAsState()
+    val requestsAllowed by viewer.controlRequestsAllowed.collectAsState()
     val scope = rememberCoroutineScope()
     OnToolbarRequest(request) { open = true }
     Box {
@@ -351,7 +352,9 @@ private fun WatchedSessionButton(
                         InitialsAvatar(hostAccount, size = 24.dp)
                         Txt(stringResource(Res.string.share_watching, hostAccount), size = 12.5.sp)
                     }
-                    if (granted) {
+                    if (!requestsAllowed) {
+                        Txt(stringResource(Res.string.share_input_locked), size = 11.5.sp, color = Skerry.colors.amber)
+                    } else if (granted) {
                         Txt(stringResource(Res.string.share_control_granted), size = 11.5.sp, color = Skerry.colors.cyanBright)
                     } else {
                         Txt(stringResource(Res.string.share_read_only), size = 11.5.sp, color = Skerry.colors.dim)

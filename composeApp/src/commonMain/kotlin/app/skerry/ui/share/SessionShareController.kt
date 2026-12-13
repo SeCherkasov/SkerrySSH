@@ -253,6 +253,9 @@ class SessionShareController(
                 allowInput = {
                     synchronized(stateLock) { mine == generation && (state as? ShareUiState.Live)?.inputAllowed == true }
                 },
+                controlRequestsAllowed = {
+                    synchronized(stateLock) { mine == generation && (state as? ShareUiState.Live)?.inputLocked == false }
+                },
                 onViewers = { accounts ->
                     updateOurs(mine) {
                         val asked = it.controlRequestBy

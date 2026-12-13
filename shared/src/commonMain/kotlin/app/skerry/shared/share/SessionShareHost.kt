@@ -49,6 +49,8 @@ class SessionShareHost(
         val onTyping: (String) -> Unit = {},
         /** True only when the host has a new request to answer. */
         val onControlRequest: (String?) -> Boolean = { false },
+        /** Permanent policy, independent of temporary input grants. */
+        val controlRequestsAllowed: () -> Boolean = { true },
     )
 
     // Serializes writes to the socket: the output pump, geometry announcements and the closing End
@@ -109,6 +111,8 @@ class SessionShareHost(
     /** Tells every viewer whether they may type right now (the host's toggle, or an answered request). */
     suspend fun announceControl(granted: Boolean) = send(ShareFrame.ControlState(granted))
 
+    private suspend fun announceControlPolicy() = send(ShareFrame.ControlPolicy(callbacks.controlRequestsAllowed()))
+
     /** Re-announces the host's grid — call when the host's own terminal was resized. */
     suspend fun announceGeometry() = send(callbacks.geometry())
 
@@ -122,6 +126,12 @@ class SessionShareHost(
                     // A viewer that just joined has an empty screen and no idea how wide the host's
                     // is; the catch-up buffer alone would render at the viewer's own size.
                     if (count > lastViewers) announceGeometry()
+                    if (count > 0) {
+                        announceControlPolicy()
+                        // New viewers default to view-only. A false broadcast here would look
+                        // like a denial to existing viewers who are still awaiting an answer.
+                        if (callbacks.allowInput() && callbacks.controlRequestsAllowed()) announceControl(true)
+                    }
                     lastViewers = count
                 }
                 is ShareEvent.Data -> receiveFrame(event)
@@ -131,6 +141,7 @@ class SessionShareHost(
 
     private suspend fun receiveFrame(event: ShareEvent.Data) {
         val frame = codec.open(teamKey, event.frame, ShareDirection.GUEST_TO_HOST) ?: return
+        if (!callbacks.controlRequestsAllowed()) return
         when (frame) {
             is ShareFrame.Input -> if (callbacks.allowInput() && isFresh(frame, event.from)) {
                 toShell(frame.bytes)

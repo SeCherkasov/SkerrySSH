@@ -78,6 +78,11 @@ class SharedSessionViewer(
     /** An admitted request awaiting the host's decision. Older hosts cannot confirm admission. */
     val controlRequestPending: StateFlow<Boolean> = _controlRequestPending.asStateFlow()
 
+    private val _controlRequestsAllowed = MutableStateFlow(true)
+
+    /** False when the host announces a permanently read-only session; legacy hosts allow asking. */
+    val controlRequestsAllowed: StateFlow<Boolean> = _controlRequestsAllowed.asStateFlow()
+
     /** Whether the host currently lets viewers type. Until then this view is read-only. */
     val controlGranted: StateFlow<Boolean> = _controlGranted.asStateFlow()
 
@@ -111,7 +116,14 @@ class SharedSessionViewer(
                         }
                         is ShareFrame.ControlState -> synchronized(controlLock) {
                             clearRequest()
-                            _controlGranted.value = frame.granted
+                            _controlGranted.value = frame.granted && _controlRequestsAllowed.value
+                        }
+                        is ShareFrame.ControlPolicy -> synchronized(controlLock) {
+                            _controlRequestsAllowed.value = frame.requestsAllowed
+                            if (!frame.requestsAllowed) {
+                                clearRequest()
+                                _controlGranted.value = false
+                            }
                         }
                         ShareFrame.End -> {
                             cleanExit = true
@@ -154,7 +166,7 @@ class SharedSessionViewer(
     }
 
     private fun canRequestControl(): Boolean =
-        !_controlGranted.value && _state.value == TerminalState.Open
+        _controlRequestsAllowed.value && !_controlGranted.value && _state.value == TerminalState.Open
 
     /** Asks the host for permission to type ("request remote control"). */
     suspend fun requestControl() {

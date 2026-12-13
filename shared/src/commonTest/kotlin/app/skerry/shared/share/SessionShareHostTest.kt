@@ -183,7 +183,7 @@ class SessionShareHostTest {
         channel.events.send(ShareEvent.Viewers(1, listOf("mate@x.io")))
         channel.events.send(frame)
         // Each join is answered with the host's geometry; let both land before the socket closes.
-        repeat(2) { channel.nextFrame(key) }
+        repeat(6) { channel.nextFrame(key) }
         channel.close()
         job.join()
 
@@ -428,11 +428,13 @@ class SessionShareHostTest {
         val job = launch { session.run() }
         channel.events.send(ShareEvent.Viewers(2, listOf("a@x.io", "b@x.io")))
         assertEquals(ShareFrame.Resize(100, 30), channel.nextFrame(key))
+        assertEquals(ShareFrame.ControlPolicy(true), channel.nextFrame(key))
         channel.events.send(ShareEvent.Viewers(1, listOf("a@x.io")))
         channel.events.close()
         job.join()
 
-        // Only the End frame follows: a viewer count going down announces nothing.
+        // A departure refreshes policy but never resizes the remaining viewer.
+        assertEquals(ShareFrame.ControlPolicy(true), channel.nextFrame(key))
         assertEquals(ShareFrame.End, channel.nextFrame(key))
         assertNull(channel.nextFrame(key))
     }
