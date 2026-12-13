@@ -2,7 +2,7 @@ package app.skerry.ui.teams
 
 import androidx.compose.runtime.Composable
 import app.skerry.ui.generated.resources.Res
-import app.skerry.ui.generated.resources.lib_teams_runbook_steps
+import app.skerry.ui.generated.resources.runbook_steps_total
 import app.skerry.ui.generated.resources.lib_teams_seen_never
 import app.skerry.ui.generated.resources.lib_teams_seen_now
 import app.skerry.ui.generated.resources.lib_teams_seen_today
@@ -11,6 +11,7 @@ import app.skerry.ui.generated.resources.lib_teams_synced_day
 import app.skerry.ui.generated.resources.lib_teams_synced_hour
 import app.skerry.ui.generated.resources.lib_teams_synced_min
 import app.skerry.ui.generated.resources.lib_teams_synced_sec
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 // Localized wording for the Teams screen's numbers. The rules that decide *which* wording applies
@@ -27,7 +28,7 @@ internal fun syncedAgoText(elapsedMs: Long): String = when (val ago = syncedAgo(
 
 /** Second line of a runbook in the share lists — its length is what distinguishes two of them. */
 @Composable
-internal fun runbookSummary(steps: Int): String = stringResource(Res.string.lib_teams_runbook_steps, steps)
+internal fun runbookSummary(steps: Int): String = pluralStringResource(Res.plurals.runbook_steps_total, steps, steps)
 
 /** Localized "last seen" cell for [at]; see [lastSeen] for how the case is chosen. */
 @Composable

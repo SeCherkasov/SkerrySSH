@@ -325,7 +325,6 @@
     <string name="lib_teams_share_runbook">Runbook teilen</string>
     <string name="lib_teams_share_runbook_title">Runbook mit Team teilen</string>
     <string name="lib_teams_shared_runbooks_count">Geteilte Runbooks · %1$d</string>
-    <string name="lib_teams_runbook_steps">%1$d Schritte</string>
     <string name="lib_teams_record_runbook">Runbook</string>
     <string name="lib_teams_scope_access_unknown">Zugriffsliste nicht verfügbar — der Server hat nicht geantwortet</string>
 

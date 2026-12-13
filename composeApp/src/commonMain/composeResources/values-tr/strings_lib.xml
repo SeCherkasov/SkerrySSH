@@ -314,7 +314,6 @@
     <string name="lib_teams_share_runbook">Runbook'u paylaş</string>
     <string name="lib_teams_share_runbook_title">Runbook'u ekiple paylaş</string>
     <string name="lib_teams_shared_runbooks_count">Paylaşılan runbook'lar · %1$d</string>
-    <string name="lib_teams_runbook_steps">%1$d adım</string>
     <string name="lib_teams_record_runbook">runbook</string>
     <string name="lib_teams_scope_access_unknown">Erişim listesi kullanılamıyor — sunucu yanıt vermedi</string>
 

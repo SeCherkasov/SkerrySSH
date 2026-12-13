@@ -332,7 +332,6 @@
     <string name="lib_teams_share_runbook">Поделиться сценарием</string>
     <string name="lib_teams_share_runbook_title">Поделиться сценарием с командой</string>
     <string name="lib_teams_shared_runbooks_count">Общие сценарии · %1$d</string>
-    <string name="lib_teams_runbook_steps">шагов: %1$d</string>
     <string name="lib_teams_record_runbook">сценарий</string>
     <string name="lib_teams_scope_access_unknown">Список доступа не получен — сервер не ответил</string>
 

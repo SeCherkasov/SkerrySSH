@@ -322,7 +322,6 @@
     <string name="lib_teams_share_runbook">共享运行手册</string>
     <string name="lib_teams_share_runbook_title">与团队共享运行手册</string>
     <string name="lib_teams_shared_runbooks_count">共享的运行手册 · %1$d</string>
-    <string name="lib_teams_runbook_steps">%1$d 步</string>
     <string name="lib_teams_record_runbook">运行手册</string>
     <string name="lib_teams_scope_access_unknown">无法获取访问列表 — 服务器未响应</string>
 
