@@ -52,7 +52,7 @@ fun Host.connectionSubtitle(): String {
     return when {
         connectionType == ConnectionType.LOCAL -> untrustedLabel(address).ifBlank { "local shell" }
         spec != null -> untrustedLabel("${containerLabel(spec)} · $username@$address")
-        else -> untrustedLabel("$username@$address:$port")
+        else -> untrustedLabel(if (username.isBlank()) "$address:$port" else "$username@$address:$port")
     }
 }
 
