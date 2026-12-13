@@ -9,6 +9,8 @@ import app.skerry.shared.sync.SyncSession
 import app.skerry.shared.sync.SyncStateStore
 import app.skerry.shared.team.TeamClient
 import app.skerry.shared.team.TeamScopeRef
+import app.skerry.shared.team.TeamMemberStatus
+import app.skerry.shared.team.TeamSummary
 import app.skerry.shared.team.TeamScopedSyncClient
 import app.skerry.ui.sync.TeamLink
 import kotlinx.coroutines.CancellationException
@@ -29,7 +31,40 @@ internal class TeamSpaceSync(
 ) {
     private val generation = MutableStateFlow(0L)
 
-    fun invalidate() { generation.update { it + 1 } }
+    private val membership = MutableStateFlow<WritableMembership?>(null)
+
+    fun invalidate() {
+        generation.update { it + 1 }
+        membership.value = null
+    }
+
+    /** Publish permissions before key adoption can trigger a team or scope sync. */
+    fun updateMembership(session: SyncSession, client: TeamClient, teams: List<TeamSummary>) {
+        val current = guard(session, client)
+        val link = live() ?: throw CancellationException("Team link ended")
+        val captured = generation.value
+        current()
+        membership.value = WritableMembership(
+            captured, link.linkKey, session.accountId, client,
+            teams.filter { it.status == TeamMemberStatus.ACTIVE && it.role.canWrite }.mapTo(mutableSetOf()) { it.id },
+        )
+    }
+
+    fun canWrite(teamId: String): Boolean {
+        val known = membership.value ?: return false
+        val link = live() ?: return false
+        return known.generation == generation.value && known.linkKey == link.linkKey &&
+            known.accountId == link.session.accountId && known.client === link.client &&
+            teamId in known.teams
+    }
+
+    private class WritableMembership(
+        val generation: Long,
+        val linkKey: String,
+        val accountId: String,
+        val client: TeamClient,
+        val teams: Set<String>,
+    )
 
     fun guard(session: SyncSession, client: TeamClient): () -> Unit {
         val link = live() ?: throw CancellationException("Team link ended")
@@ -59,7 +94,7 @@ internal class TeamSpaceSync(
             val scoped = TeamScopedSyncClient(link.client, ref)
             val client = GuardedSpaceClient(scoped, valid)
             val cursor = GuardedSpaceState(KeyedStateStore(state, teamCursorKey(link.linkKey, ref)), valid)
-            val outcome = SyncEngine(client, vault, cursor).sync(link.session)
+            val outcome = SyncEngine(client, vault, cursor, canPush = { canWrite(ref.teamId) }).sync(link.session)
             valid()
             published(ref, outcome.pulled)
         }

@@ -124,6 +124,8 @@ class SyncEngine(
      * credentials are not shareable).
      */
     private val deviceLocal: DeviceLocalFilter = DeviceLocalFilter.None,
+    /** Current write permission; read-only cycles still merge, compact and persist their cursor. */
+    private val canPush: () -> Boolean = { true },
 ) {
 
     suspend fun sync(session: SyncSession): SyncOutcome {
@@ -142,15 +144,18 @@ class SyncEngine(
         // A device-local decision opens the payload. Keep it, the settings and the record
         // snapshot under the same lock, then size and send the ciphertext outside the lock.
         val context = currentCoroutineContext()
-        val (revision, local) = vault.transaction {
+        val snapshot = if (canPush()) vault.transaction {
+            if (!canPush()) return@transaction null
             val filter = settings()
             vault.revision to vault.records().filter {
                 context.ensureActive()
                 filter.shouldSync(it.type, it.id) && !deviceLocal.blocksOutgoing(it)
             }
-        }
-        val (recentTypes, records) = local.partition { it.type in TYPES_NEWER_THAN_SOME_SERVERS }
-        val pushed = pushSnapshot(session, revision, records.pushBatches(), recentTypes.pushBatches())
+        } else null
+        val pushed = snapshot?.let { (revision, local) ->
+            val (recentTypes, records) = local.partition { it.type in TYPES_NEWER_THAN_SOME_SERVERS }
+            pushSnapshot(session, revision, records.pushBatches(), recentTypes.pushBatches())
+        } ?: 0
 
         // Pull again: picks up our own just-pushed records (merge is idempotent) and any remote
         // changes with a serverSeq between the first pull and the push, so the cursor doesn't skip them.
@@ -192,6 +197,7 @@ class SyncEngine(
         val deferred = mutableListOf<DeferredPush>()
 
         suspend fun send(batch: List<RemoteRecord>, newer: Boolean, mayDefer: Boolean) {
+            if (!canPush()) return
             val refusal = pushRefusal(session, batch, revision)
             when {
                 refusal == null -> pushed += batch.size

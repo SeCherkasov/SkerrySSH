@@ -125,7 +125,7 @@ class TeamsCoordinatorSessionReportTest {
         return Fixture(vault, TeamVaults(teamDir, crypto, deviceId = "dev-alice", fileSystem = FileSystem.SYSTEM, now = { NOW }))
     }
 
-    private fun coordinator(f: Fixture, client: TeamClient, ids: Iterator<String> = listOf("prod").iterator()) =
+    private suspend fun coordinator(f: Fixture, client: TeamClient, ids: Iterator<String> = listOf("prod").iterator()) =
         TeamsCoordinator(
             live = { TeamLink(SyncSession(self, "access", "refresh"), client, "test-link") },
             vault = f.vault,
@@ -135,7 +135,7 @@ class TeamsCoordinatorSessionReportTest {
             newId = { ids.next() },
             // Unconfined: a report is launched into this scope, and the assertions must not race it.
             scope = CoroutineScope(Dispatchers.Unconfined),
-        )
+        ).also { it.refresh() }
 
     private fun seedTeam(f: Fixture) =
         TeamKeyStore(f.vault).also { it.put(teamId, "Ops", TeamRole.OWNER, crypto.newDataKey(), epoch = 0) }
