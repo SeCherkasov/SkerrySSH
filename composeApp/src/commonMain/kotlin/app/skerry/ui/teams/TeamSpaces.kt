@@ -7,6 +7,7 @@ import app.skerry.shared.team.AccountKeys
 import app.skerry.shared.team.PeerKeys
 import app.skerry.shared.team.TeamClient
 import app.skerry.shared.team.TeamInviteCodec
+import app.skerry.shared.team.TeamInvitePayload
 import app.skerry.shared.team.TeamKeyStore
 import app.skerry.shared.team.TeamScopeRef
 import app.skerry.shared.team.TeamScopeSummary
@@ -14,6 +15,8 @@ import app.skerry.shared.team.TeamVaults
 import app.skerry.shared.vault.DataKey
 import app.skerry.shared.vault.Vault
 import app.skerry.shared.vault.VaultCrypto
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.withLock
 
 /**
  * How an account's published keys are resolved: through the fingerprint pinned for that account (see
@@ -59,10 +62,20 @@ internal class TeamSpaces(
     private val crypto: VaultCrypto,
     private val accountVaultUnlocked: () -> Boolean,
     private val markError: (TeamsFailure) -> Unit,
-    private val syncSpace: suspend (TeamScopeRef) -> Unit,
+    private val access: TeamSpaceAccess,
 ) {
 
     private val inviteCodec = TeamInviteCodec(crypto)
+
+    fun operationGuard(s: SyncSession, c: TeamClient): () -> Unit {
+        val current = access.guard(s, c)
+        return {
+            current()
+            check(accountVaultUnlocked()) { "Account vault locked" }
+        }.also { it() }
+    }
+
+    suspend fun syncSpace(ref: TeamScopeRef) = access.sync(ref)
 
     // --- keys ---
 
@@ -97,10 +110,21 @@ internal class TeamSpaces(
      * older one that loses LWW, so the cost is one redundant push. Any other envelope means the file
      * is under a superseded key and is re-pulled.
      */
-    suspend fun adoptKey(ref: TeamScopeRef, newKey: DataKey, epoch: Int, ownRotation: Boolean) {
-        val unfinished = if (ownRotation) key(ref)?.let { openUnder(ref, it) } else null
-        storeKey(ref, newKey, epoch)
-        if (unfinished != null) unfinished.rekeyRecords(newKey) else files.reset(ref)
+    suspend fun adoptKey(
+        ref: TeamScopeRef,
+        newKey: DataKey,
+        epoch: Int,
+        ownRotation: Boolean,
+        current: () -> Unit,
+    ) {
+        access.mutex.withLock {
+            current()
+            // A newer refresh/rotation may have won while the peer lookup or lock suspended.
+            if (key(ref) == null || epoch <= epoch(ref)) return
+            val unfinished = if (ownRotation) key(ref)?.let { openUnder(ref, it) } else null
+            storeKey(ref, newKey, epoch)
+            if (unfinished != null) unfinished.rekeyRecords(newKey) else files.resetHeld(ref)
+        }
     }
 
     // --- vaults ---
@@ -142,16 +166,23 @@ internal class TeamSpaces(
      * sealing an envelope needs the key itself.
      */
     suspend fun refreshScopes(s: SyncSession, c: TeamClient, teamId: String, sealing: SealingIdentity?): List<TeamScopeUi> {
+        val current = operationGuard(s, c)
         val remote = c.listScopes(s, teamId)
+        current()
         val adopted = remote.filter { adoptScopeKey(s, c, teamId, it, sealing) }
             .map { TeamScopeRef(teamId, it.scopeId) }
         // Scopes we no longer appear in: the key is useless and the local copy has no right to exist.
+        current()
         val liveIds = remote.map { it.scopeId }.toSet()
         keyStore.scopes(teamId).keys.filter { it !in liveIds }.forEach { gone ->
-            keyStore.removeScope(teamId, gone)
-            files.reset(TeamScopeRef(teamId, gone))
+            access.mutex.withLock {
+                current()
+                keyStore.removeScope(teamId, gone)
+                files.resetHeld(TeamScopeRef(teamId, gone))
+            }
         }
         adopted.forEach { syncSpace(it) }
+        current()
         val keys = keyStore.scopes(teamId)
         return remote.map { scope ->
             TeamScopeUi(
@@ -181,6 +212,7 @@ internal class TeamSpaces(
         scope: TeamScopeSummary,
         sealing: SealingIdentity?,
     ): Boolean {
+        val current = operationGuard(s, c)
         if (sealing == null) return false
         val envelope = scope.envelope ?: return false
         val payload = inviteCodec.open(sealing.own.sharing, envelope) ?: return false
@@ -193,14 +225,29 @@ internal class TeamSpaces(
         // The scope id is part of the signed binding: an envelope filed under another scope by the
         // server doesn't verify here (see TeamInviteCodec).
         if (!inviteCodec.verify(payload, granterSigning, scopeId = scope.scopeId)) return false
-        val ref = TeamScopeRef(teamId, scope.scopeId)
-        if (local == null) {
-            keyStore.putScope(teamId, scope.scopeId, payload.teamName, payload.teamKey, payload.epoch)
-            files.reset(ref) // a leftover file, if any, is under a key we never held
+        return commitScopeKey(TeamScopeRef(teamId, scope.scopeId), payload, own, local != null, current)
+    }
+
+    private suspend fun commitScopeKey(
+        ref: TeamScopeRef,
+        payload: TeamInvitePayload,
+        own: Boolean,
+        hadKey: Boolean,
+        current: () -> Unit,
+    ): Boolean = access.mutex.withLock {
+        current()
+        val latest = keyStore.scope(ref.teamId, ref.scopeId)
+        if (latest != null && payload.epoch <= latest.epoch) return false
+        if (hadKey && latest == null) return false // revoked during the signer lookup
+        if (latest == null) {
+            keyStore.putScope(ref.teamId, ref.scopeId, payload.teamName, payload.teamKey, payload.epoch)
+            files.resetHeld(ref)
         } else {
-            adoptKey(ref, payload.teamKey, payload.epoch, ownRotation = own)
+            val unfinished = if (own) key(ref)?.let { openUnder(ref, it) } else null
+            storeKey(ref, payload.teamKey, payload.epoch)
+            if (unfinished != null) unfinished.rekeyRecords(payload.teamKey) else files.resetHeld(ref)
         }
-        return true
+        true
     }
 
     /**
@@ -281,33 +328,60 @@ internal class TeamSpaces(
      * The team key and a scope key rotate through this one implementation; [target] is what differs.
      */
     suspend fun rotate(s: SyncSession, c: TeamClient, target: RotationTarget): TeamsFailure? {
-        val ref = target.ref
-        val currentKey = key(ref) ?: return TeamsFailure.KeyMissing
-        val vault = openUnder(ref, currentKey) ?: return TeamsFailure.KeyMissing
+        val current = operationGuard(s, c)
+        val key = key(target.ref) ?: return TeamsFailure.KeyMissing
+        val vault = openUnder(target.ref, key) ?: return TeamsFailure.KeyMissing
+        val state = RotationState(target, current, epoch(target.ref), vault)
         var attempt = 0
         while (true) {
             val serverEpoch = target.serverEpoch(s, c) ?: return TeamsFailure.KeyMissing
-            val newEpoch = (serverEpoch + 1).toInt()
-            val newKey = crypto.newDataKey()
-            val resealed = resealTo(s, c, target, newKey, newEpoch)
+            current()
             try {
-                target.commit(s, c, newEpoch.toLong(), resealed.envelopes)
+                return rotateOnce(s, c, state, (serverEpoch + 1).toInt())
             } catch (e: SyncException) {
-                newKey.zeroize() // rotation didn't commit — don't leave the unused key dangling
-                // A stale-epoch conflict means someone rotated meanwhile: refetch the epoch and retry.
-                // Give up after a few tries and surface it — the revocation stands regardless.
+                // A stale-epoch conflict means someone rotated meanwhile; retry within the bound.
                 if (e.kind == SyncException.Kind.CONFLICT && attempt++ < REKEY_MAX_ATTEMPTS) continue
                 throw e
             }
-            // Committed: store the new key (the store base64-copies it) and re-encrypt the records
-            // (version+1 wins LWW over the server's old-key copies), then push. rekeyRecords takes
-            // ownership of newKey.
-            storeKey(ref, newKey, newEpoch)
-            vault.rekeyRecords(newKey)
-            syncSpace(ref)
-            return if (resealed.skippedUnconfirmed) TeamsFailure.PeerKeyUnconfirmed else null
         }
     }
+
+    private suspend fun rotateOnce(s: SyncSession, c: TeamClient, state: RotationState, epoch: Int): TeamsFailure? {
+        val target = state.target
+        val newKey = crypto.newDataKey()
+        var transferred = false
+        try {
+            val resealed = resealTo(s, c, target, newKey, epoch)
+            checkRotation(state)
+            target.commit(s, c, epoch.toLong(), resealed.envelopes)
+            // File/key writes serialize with sync. A late server commit is recovered through its
+            // own signed envelope later; it must not restore a revoked key or another account.
+            access.mutex.withLock {
+                checkRotation(state)
+                storeKey(target.ref, newKey, epoch)
+                state.vault.rekeyRecords(newKey)
+                transferred = true // rekeyRecords owns the key from here
+            }
+            syncSpace(target.ref)
+            return if (resealed.skippedUnconfirmed) TeamsFailure.PeerKeyUnconfirmed else null
+        } finally {
+            if (!transferred) newKey.zeroize()
+        }
+    }
+
+    private fun checkRotation(state: RotationState) {
+        state.current()
+        if (epoch(state.target.ref) != state.epoch || key(state.target.ref) == null) {
+            throw CancellationException("Team space changed during rotation")
+        }
+    }
+
+    private class RotationState(
+        val target: RotationTarget,
+        val current: () -> Unit,
+        val epoch: Int,
+        val vault: Vault,
+    )
 
     /**
      * The new key sealed to every remaining recipient of the space, each under the fingerprint pinned

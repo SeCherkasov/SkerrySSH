@@ -21,6 +21,21 @@ import app.skerry.ui.sync.SyncStatus
 @Composable
 fun AutoPullTeamsOnOnline() {
     val teams = LocalTeams.current ?: return
+    PullTeams(teams)
+}
+
+/**
+ * A Teams screen also refreshes on entry so it can report a disconnected account. When the
+ * vault reopens before its client is ready, repeat the read once the new session comes online.
+ */
+@Composable
+internal fun PullTeams(teams: TeamsCoordinator, onScreenRefresh: (() -> Unit)? = null) {
     val online = LocalSync.current?.status?.collectAsState()?.value is SyncStatus.Online
-    LaunchedEffect(online) { if (online) { teams.refresh(); teams.syncAll() } }
+    LaunchedEffect(teams, online) {
+        if (online || onScreenRefresh != null) {
+            teams.refresh()
+            teams.syncAll()
+            onScreenRefresh?.invoke()
+        }
+    }
 }

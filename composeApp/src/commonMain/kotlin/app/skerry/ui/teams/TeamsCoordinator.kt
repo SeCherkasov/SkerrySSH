@@ -1,10 +1,7 @@
 package app.skerry.ui.teams
 
-import app.skerry.shared.sync.SyncEngine
 import app.skerry.shared.sync.SyncSession
-import app.skerry.shared.sync.SyncSettings
 import app.skerry.shared.sync.SyncSignal
-import app.skerry.shared.sync.KeyedStateStore
 import app.skerry.shared.sync.SyncStateStore
 import app.skerry.shared.sync.SyncException
 import app.skerry.shared.team.AccountIdentity
@@ -26,7 +23,6 @@ import app.skerry.shared.team.TeamMemberStatus
 import app.skerry.shared.team.TeamPeerStore
 import app.skerry.shared.team.TeamRole
 import app.skerry.shared.team.TeamScopeRef
-import app.skerry.shared.team.TeamScopedSyncClient
 import app.skerry.shared.team.TeamSessionKind
 import app.skerry.shared.team.TeamSummary
 import app.skerry.shared.team.TeamVaults
@@ -195,7 +191,7 @@ sealed interface InviteVerdict {
 
 /**
  * Teams coordinator: ties [TeamClient] (network), the account vault (team keys and identity), per-team
- * vaults, and a team-scoped [SyncEngine]. All operations report [TeamsFailure] in [lastError] instead
+ * vaults, and a team-scoped [TeamSpaceSync]. All operations report [TeamsFailure] in [lastError] instead
  * of throwing (except CancellationException). Concurrency conventions as in SyncCoordinator: one
  * [opMutex] for mutations, [syncMutex] for sync cycles.
  *
@@ -229,13 +225,13 @@ class TeamsCoordinator(
 
     private val spaceFiles = TeamSpaceFiles(teamVaults, teamState, syncMutex)
 
-    private val spaces = TeamSpaces(
+    private val spaces: TeamSpaces = TeamSpaces(
         keyStore = keyStore,
         files = spaceFiles,
         crypto = crypto,
         accountVaultUnlocked = { vault.isUnlocked },
         markError = { markError(it) },
-        syncSpace = { syncSpace(it) },
+        access = TeamSpaceAccess(syncMutex, { syncSpace(it) }) { s, c -> spaceSync.guard(s, c) },
     )
 
     /** Which colleagues a lookup refused, and what has already been said about them (#326). */
@@ -270,6 +266,14 @@ class TeamsCoordinator(
             if (it is PeerKeys.Unconfirmed && refusals.announcing(it)) markError(TeamsFailure.UnconfirmedKeyIgnored)
         }
     }
+
+
+    private val spaceSync: TeamSpaceSync = TeamSpaceSync(live, spaces, syncMutex, teamState) { ref, pulled ->
+        if (pulled > 0) _revision.value++
+        _lastSyncedAt.update { it + (ref.teamId to epochMillis()) }
+        onTeamsChanged()
+    }
+    private val spaceKeys = TeamSpaceKeys(spaces, keyStore, identityStore, inviteCodec, adoptingKeys, sealingKeys)
 
 
     // Verified invites cached between acceptPreview (the banner) and accept (the button) so accepting
@@ -426,11 +430,14 @@ class TeamsCoordinator(
         val (s, c) = live() ?: return markError(TeamsFailure.NotConnected)
         if (!vault.isUnlocked) return markError(TeamsFailure.VaultLocked)
         op {
+            val current = spaceSync.guard(s, c)
             // Publish identity idempotently: without it we can't be invited to a team.
             val identity = publishIdentity(s, c)
             val remote = c.listTeams(s)
-            adoptRotatedKeys(s, c, remote, identity)
+            current()
+            spaceKeys.adoptRotatedKeys(s, c, remote, identity)
             publishTeams(s, c, remote, identity)
+            current()
             // Keys of teams we were removed from (or that were deleted) are no longer needed.
             val liveIds = remote.map { it.id }.toSet()
             keyStore.list().keys.filter { it !in liveIds }.forEach { gone -> forgetTeamLocally(gone) }
@@ -442,6 +449,8 @@ class TeamsCoordinator(
     }
 
     suspend fun members(teamId: String): List<TeamMember> {
+        // Invitees may verify their envelope, but cannot read the roster before acceptance.
+        if (_teams.value.any { it.id == teamId && it.status == TeamMemberStatus.INVITED }) return emptyList()
         val (s, c) = live() ?: return emptyList()
         return try {
             c.members(s, teamId)
@@ -797,7 +806,7 @@ class TeamsCoordinator(
                 // that hold no lock (the member and grant listings a screen keeps refreshing), so
                 // reading it back here would report whichever of them landed last.
                 try {
-                    teamRotation = rotateTeamKey(sess, c, teamId)
+                    teamRotation = spaceKeys.rotateTeamKey(sess, c, teamId)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -808,7 +817,7 @@ class TeamsCoordinator(
                 // since every skipped scope is a key the removed member still holds.
                 heldScopes.forEach { scopeId ->
                     val failure = try {
-                        rotateScopeKey(sess, c, TeamScopeRef(teamId, scopeId))
+                        spaceKeys.rotateScopeKey(sess, c, TeamScopeRef(teamId, scopeId))
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -896,7 +905,7 @@ class TeamsCoordinator(
             if (accountId == s.accountId) {
                 spaces.forgetScope(teamId, scopeId) // gave up our own access: the local copy must go
             } else {
-                rotation = rotateScopeKey(s, c, TeamScopeRef(teamId, scopeId))
+                rotation = spaceKeys.rotateScopeKey(s, c, TeamScopeRef(teamId, scopeId))
             }
             refreshUnlocked(s, c)
             // After the reread, for the reason spelled out in removeMember: it reports on its own.
@@ -975,43 +984,14 @@ class TeamsCoordinator(
         syncSpace(ref)
     }
 
-    /** Sync one share space (scoped pull+push via the shared SyncEngine). */
+    /** Sync one share space under the captured account, link and key epoch. */
     suspend fun syncSpace(ref: TeamScopeRef) {
-        // The link is read ONCE, with the session and the client it belongs to: the cursor this cycle
-        // advances has to be the one belonging to the server this cycle talked to. Re-reading it after the
-        // lock — which suspends — files server A's progress under server B's key when a connect landed in
-        // between, and B then skips records it never received (the shape of issues #240 and #242).
-        val link = live() ?: return
-        val (s, c) = link
-        syncMutex.withLock {
-            // Under the lock: a stale file is reset together with its cursors, and a cycle still
-            // running on the old file must not file its tip after that reset.
-            val spaceVault = spaces.vaultResettingStale(ref) ?: return
-            try {
-                // No device-local filter (issue #174): a space vault cannot hold a credential at
-                // all — the share picker offers hosts, snippets and runbooks, and HOST_SHARE_STRIP
-                // drops `credentialId` on the way in. Offering credentials to a team would have to
-                // pass DeviceLocalRecords(spaceVault) here, or a file-backed ref would reach every
-                // member's device.
-                val engine = SyncEngine(
-                    TeamScopedSyncClient(c, ref),
-                    spaceVault,
-                    KeyedStateStore(teamState, teamCursorKey(link.linkKey, ref)),
-                    settings = { SyncSettings() },
-                )
-                val outcome = engine.sync(s)
-                // Wake the shared-host UI sections (which read the vault imperatively, see [revision])
-                // only when a pull actually brought remote records. Our own push doesn't count here:
-                // local share/unshare bump revision explicitly, and a push-all with no incoming delta
-                // doesn't change section contents.
-                if (outcome.pulled > 0) _revision.value++
-                _lastSyncedAt.update { it + (ref.teamId to epochMillis()) }
-                onTeamsChanged()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                markError(e.toFailure())
-            }
+        try {
+            spaceSync.sync(ref)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            markError(e.toFailure())
         }
     }
 
@@ -1025,6 +1005,7 @@ class TeamsCoordinator(
 
     /** Lock team vaults and drop what this account held (called on vault reset — another account). */
     fun lock() {
+        spaceSync.invalidate()
         teamVaults.lockAll()
         _teams.value = emptyList()
         verifiedInvites.value = emptyMap() // drop cached invite payloads (they hold teamKey material)
@@ -1054,9 +1035,11 @@ class TeamsCoordinator(
 
     /** refresh() without re-acquiring [opMutex] — for calls from inside op{} blocks. */
     private suspend fun refreshUnlocked(s: SyncSession, c: TeamClient) {
+        val current = spaceSync.guard(s, c)
         val identity = identityStore.load()
         val remote = c.listTeams(s)
-        if (identity != null) adoptRotatedKeys(s, c, remote, identity)
+        current()
+        if (identity != null) spaceKeys.adoptRotatedKeys(s, c, remote, identity)
         publishTeams(s, c, remote, identity)
         onTeamsChanged()
         maybeRecoverKeys()
@@ -1071,15 +1054,19 @@ class TeamsCoordinator(
 
     /** Map server summaries to [TeamUi]; the display name comes from the local key or the invite envelope. */
     private suspend fun publishTeams(s: SyncSession, c: TeamClient, remote: List<TeamSummary>, identity: AccountIdentity?) {
+        val current = spaceSync.guard(s, c)
         val keys = keyStore.list()
-        _teams.value = remote.map { t ->
+        val teams = remote.map { t ->
             val entry = keys[t.id]
             val name = entry?.name ?: t.envelope?.let { env ->
                 identity?.let { inviteCodec.open(it.sharing, env)?.teamName }
             } ?: t.id
             val scopes = if (t.status == TeamMemberStatus.ACTIVE) refreshScopes(s, c, t.id, identity) else emptyList()
+            current()
             TeamUi(t.id, name, t.ownerAccountId, t.role, t.status, t.memberCount, entry != null, scopes)
         }
+        current()
+        _teams.value = teams
     }
 
     /**
@@ -1128,73 +1115,6 @@ class TeamsCoordinator(
         } catch (e: Exception) {
             keyStore.scopes(teamId).keys.toList()
         }
-
-    /**
-     * Adopt a rotated teamKey delivered by the server ([TeamSummary.keyEnvelope]): open+verify the
-     * signed rekey envelope and, if its epoch is newer than the locally stored key, replace the key.
-     * The local team-vault file is either re-sealed under the new key (our own rotation, see
-     * [TeamSpaces.adoptKey]) or dropped so the next sync re-pulls the re-encrypted records. A
-     * forged/unverifiable envelope is ignored (the old key is kept).
-     */
-    private suspend fun adoptRotatedKeys(s: SyncSession, c: TeamClient, remote: List<TeamSummary>, identity: AccountIdentity) {
-        val adopted = mutableListOf<String>()
-        for (summary in remote) {
-            val envelope = summary.keyEnvelope ?: continue
-            val local = keyStore.get(summary.id) ?: continue
-            val payload = inviteCodec.open(identity.sharing, envelope) ?: continue
-            if (payload.teamId != summary.id || payload.inviteeAccountId != s.accountId) continue
-            if (payload.epoch <= local.epoch) continue
-            val own = payload.inviterAccountId == s.accountId
-            // Held to the pin: the envelope is signed with whatever key the server publishes for the
-            // rotator, so an account whose fingerprint was verified once cannot be impersonated by a
-            // key the server swapped in afterwards (#319). Our own is checked against our local key.
-            val rotatorSigning = if (own) {
-                identity.signing.publicKey
-            } else {
-                when (val fetched = adoptingKeys(s, c, payload.inviterAccountId)) {
-                    is PeerKeys.Pinned -> fetched.keys.signing
-                    PeerKeys.Unpublished -> continue
-                    is PeerKeys.Unconfirmed -> continue // reported by the lookup
-                }
-            }
-            if (!inviteCodec.verify(payload, rotatorSigning)) continue
-            spaces.adoptKey(TeamScopeRef(summary.id), payload.teamKey, payload.epoch, ownRotation = own)
-            adopted += summary.id
-        }
-        // Sync what moved: a re-pull under the adopted key after a reset, or the push of the records a
-        // finished rotation of our own re-encrypted.
-        adopted.forEach { syncSpace(TeamScopeRef(it)) }
-    }
-
-    /** Rotate the team key (member removal). See [TeamSpaces.rotate] for the fail-closed contract. */
-    private suspend fun rotateTeamKey(s: SyncSession, c: TeamClient, teamId: String): TeamsFailure? {
-        val identity = identityStore.ensure()
-        return spaces.rotate(
-            s, c,
-            RotationTarget(
-                ref = TeamScopeRef(teamId),
-                sealing = SealingIdentity(identity, sealingKeys),
-                serverEpoch = { sess, cl -> cl.listTeams(sess).firstOrNull { it.id == teamId }?.keyEpoch },
-                recipients = { sess, cl -> cl.members(sess, teamId).map { it.accountId } },
-                commit = { sess, cl, epoch, envelopes -> cl.rekey(sess, teamId, epoch, envelopes) },
-            ),
-        )
-    }
-
-    /** Rotate one scope's key (grant revoked, or its holder removed from the team). */
-    private suspend fun rotateScopeKey(s: SyncSession, c: TeamClient, ref: TeamScopeRef): TeamsFailure? {
-        val identity = identityStore.ensure()
-        return spaces.rotate(
-            s, c,
-            RotationTarget(
-                ref = ref,
-                sealing = SealingIdentity(identity, sealingKeys),
-                serverEpoch = { sess, cl -> cl.listScopes(sess, ref.teamId).firstOrNull { it.scopeId == ref.scopeId }?.keyEpoch },
-                recipients = { sess, cl -> cl.scopeGrants(sess, ref.teamId, ref.scopeId).map { it.accountId } },
-                commit = { sess, cl, epoch, envelopes -> cl.rekeyScope(sess, ref.teamId, ref.scopeId, epoch, envelopes) },
-            ),
-        )
-    }
 
     /**
      * A pending invite whose signature was checked, with the very keys it was checked against and

@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -132,6 +131,7 @@ import app.skerry.ui.teams.ScopeAccess
 import app.skerry.ui.teams.ScopeAccessDialog
 import app.skerry.ui.teams.NewScopeButton
 import app.skerry.ui.teams.ScopeSection
+import app.skerry.ui.teams.PullTeams
 import app.skerry.ui.teams.TeamsCoordinator
 import app.skerry.ui.teams.TeamsErrorLine
 import app.skerry.ui.teams.SyncPill
@@ -242,7 +242,7 @@ private fun MobileTeamsBody(tc: TeamsCoordinator) {
     val syncStamps by tc.lastSyncedAt.collectAsState()
     var selectedId by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) { tc.refresh(); tc.syncAll(); tick++ }
+    PullTeams(tc) { tick++ }
 
     var showCreate by remember { mutableStateOf(false) }
     // The team the invite dialog was opened for, not a Boolean (desktop parity).
