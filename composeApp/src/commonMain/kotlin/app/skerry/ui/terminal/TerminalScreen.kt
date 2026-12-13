@@ -39,6 +39,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -233,6 +234,7 @@ fun TerminalScreen(
     val cursorBg = termTheme.cursor
     val cursorFg = termTheme.cursorText
     val selectionBg = termTheme.selection
+    val selectedDefault = selectionBg.compositeOver(termTheme.background)
     val handleColor = termTheme.cursor
     val mono = rememberTerminalFontFamily(appearance.font)
     val density = LocalDensity.current
@@ -878,6 +880,8 @@ fun TerminalScreen(
               // highlight above derives its window from the same helper.
               val drawWindow = visibleRowWindow(scrollPx, size.height, chh, screen.size)
               val windowCells = (drawWindow.last - drawWindow.first + 1) * (screen.firstOrNull()?.size ?: 0)
+              val start = sel?.start
+              val end = sel?.end
               rowDrawingCache.retain(drawWindow)
               rowRenderCache.fitWindow(windowCells)
               glyphStyleCache.fitWindow(windowCells)
@@ -885,25 +889,27 @@ fun TerminalScreen(
                   val top = r * chh - scrollPx
                   val row = screen[r]
                   // 1) Cell backgrounds — collapse same-color runs; stretch the trailing run to the viewport edge.
+                  var defaultBackground = termTheme.background.alpha == 1f
                   var c = 0
                   while (c < row.size) {
                       val color = cellBgColor(row[c].style, palette, termTheme)
                       if (color == null) { c++; continue }
+                      defaultBackground = false
                       val s = c; c++
                       while (c < row.size && cellBgColor(row[c].style, palette, termTheme) == color) c++
                       val left = s * cw
                       val right = if (c >= row.size) size.width else c * cw
                       drawRect(color, topLeft = Offset(left, top), size = Size(right - left, chh))
                   }
-                  // 2) Selection highlight — over the background, under the glyphs.
-                  if (sel != null && !sel.isEmpty) {
-                      var k = 0
-                      while (k < row.size) {
-                          if (!sel.contains(r, k)) { k++; continue }
-                          val s = k
-                          while (k < row.size && sel.contains(r, k)) k++
-                          drawRect(selectionBg, topLeft = Offset(s * cw, top), size = Size((k - s) * cw, chh))
-                      }
+                  // Linear selection spans at most one interval per row. On plain rows the
+                  // backdrop is known, so blend once instead of reading every selected pixel.
+                  if (start != null && end != null && r in start.row..end.row) {
+                      val from = if (r == start.row) start.col.coerceIn(0, row.size) else 0
+                      val to = if (r == end.row) end.col.coerceIn(0, row.size) else row.size
+                      if (to > from) drawRect(
+                          if (defaultBackground) selectedDefault else selectionBg,
+                          topLeft = Offset(from * cw, top), size = Size((to - from) * cw, chh),
+                      )
                   }
                   // 2b) Search hits — over the background like the selection, under the glyphs. The
                   // selected hit is washed stronger so it is findable among the others.

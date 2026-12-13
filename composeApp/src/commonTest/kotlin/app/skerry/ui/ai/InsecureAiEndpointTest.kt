@@ -11,6 +11,13 @@ import kotlin.test.assertTrue
 class InsecureAiEndpointTest {
 
     @Test
+    fun `mixed case loopback endpoints keep the local exception with paths`() {
+        listOf("HTTP://localhost/v1", "Http://LOCALHOST:11434/v1", "HTTP://127.0.0.1:1234/v1", "HTTP://[::1]/v1").forEach {
+            assertFalse(isInsecureAiEndpoint(it), it)
+        }
+    }
+
+    @Test
     fun `plain http to a remote host is insecure`() {
         assertTrue(isInsecureAiEndpoint("http://proxy.example.com/v1"))
         assertTrue(isInsecureAiEndpoint("  http://proxy.example.com/v1  "))

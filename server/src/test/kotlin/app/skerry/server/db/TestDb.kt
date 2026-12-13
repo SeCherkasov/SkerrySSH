@@ -11,10 +11,13 @@ import java.nio.file.Files
  * Suspend block: repositories run inside `dbTransaction`, so the test body runs inside
  * [runBlocking] to keep the synchronous call style.
  */
-fun withTestDb(block: suspend (Database) -> Unit) {
+fun withTestDb(block: suspend (Database) -> Unit) =
+    withTestDb({ url -> Database.connect(url, driver = "org.sqlite.JDBC") }, block)
+
+internal fun withTestDb(connect: (String) -> Database, block: suspend (Database) -> Unit) {
     val file = Files.createTempFile("skerry-test-", ".db")
     try {
-        val db = Database.connect("jdbc:sqlite:${file.toAbsolutePath()}", driver = "org.sqlite.JDBC")
+        val db = connect("jdbc:sqlite:${file.toAbsolutePath()}")
         Db.createSchema(db)
         runBlocking { block(db) }
     } finally {

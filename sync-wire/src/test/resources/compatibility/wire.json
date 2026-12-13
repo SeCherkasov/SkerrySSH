@@ -1,0 +1,33 @@
+{
+  "register-legacy": {
+    "accountId": "fixture-account", "srpSalt": "AAEC/w==", "srpVerifier": "AwQF/g==",
+    "wrappedDataKey": "BgcI/Q==", "deviceId": "fixture-device", "deviceName": "Fixture"
+  },
+  "verify-legacy": {"m2": "fixture-proof", "accessToken": "fixture-access", "refreshToken": "fixture-refresh"},
+  "verify-current": {"m2": "fixture-proof", "accessToken": "fixture-access", "refreshToken": "fixture-refresh", "reactivated": true},
+  "summary-legacy": {
+    "accountId": "fixture-account", "createdAt": 0, "syncSeq": 9007199254740993,
+    "devices": 1, "activeDevices": 1, "records": 2, "tombstones": 1, "storageBytes": 7,
+    "lastSeenAt": null
+  },
+  "records-legacy": {
+    "records": [{"id": "fixture-record", "type": "host", "version": 3,
+      "updatedAt": "2026-01-01T00:00:00Z", "deviceId": "fixture-device", "deleted": false, "blob": "AAEC+/8="}],
+    "cursor": 9007199254740993
+  },
+  "records-current": {
+    "records": [{"id": "fixture-record", "type": "host", "version": 3,
+      "updatedAt": "2026-01-01T00:00:00Z", "deviceId": "fixture-device", "deleted": true, "blob": "AAEC+/8="}],
+    "cursor": 9007199254740993, "compactedIds": ["fixture-compacted"]
+  },
+  "records-empty": {"records": [], "cursor": 0},
+  "team-legacy": {"id": "fixture-team", "ownerAccountId": "fixture-account", "role": "owner", "status": "active", "createdAt": 0, "memberCount": 1},
+  "team-current": {
+    "id": "fixture-team", "ownerAccountId": "fixture-account", "role": "editor", "status": "active",
+    "createdAt": 0, "memberCount": 2, "envelope": "AAEC+/8=", "keyEpoch": 7, "keyEnvelope": "BgcI/Q=="
+  },
+  "member-legacy": {"accountId": "fixture-account", "role": "viewer", "status": "active", "createdAt": 0},
+  "scope-legacy": {"scopeId": "fixture-scope"},
+  "activity-legacy": {"entries": [{"actorAccountId": "fixture-account", "event": "team.push", "detail": "Fixture", "createdAt": 0}]},
+  "shares-current": {"shares": [{"shareId": "fixture-share", "hostAccountId": "fixture-account", "meta": "AAEC+/8=", "startedAt": 0, "viewers": 0}]}
+}

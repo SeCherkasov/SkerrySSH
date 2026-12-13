@@ -44,6 +44,13 @@ android {
         // The project's real Android devices are arm64; the other ABIs are dead weight in the APK.
         ndk { abiFilters += "arm64-v8a" }
     }
+    // Only the disposable TLS probe gets a test CA. Keep its app ID distinct even from debug.
+    providers.gradleProperty("skerry.httpsProbeRes").orNull?.let { resources ->
+        layout.buildDirectory.set(file(resources).parentFile.resolve("build"))
+        buildTypes.getByName("debug").applicationIdSuffix = ".tlsprobe"
+        sourceSets.getByName("debug").res.srcDir(resources)
+        defaultConfig.testInstrumentationRunner = "app.skerry.android.HttpsProbe"
+    }
     packaging {
         resources {
             // LICENSE.md is shipped in every BouncyCastle jar (bcprov/bcpkix/bcutil) since 1.85;

@@ -203,6 +203,7 @@ class VaultRunbookStoreTest {
 
         val readsBefore = vault.readsOutsideTransaction
         store.reorder { it.reversed() }
+        store.all() // The catalog read after the edit must also see a single snapshot.
 
         assertEquals(readsBefore, vault.readsOutsideTransaction, "the library was read outside the transaction")
         assertTrue(vault.lastPutInTransaction, "the order was written outside the transaction")

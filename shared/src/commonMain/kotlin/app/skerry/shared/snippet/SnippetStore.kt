@@ -22,9 +22,8 @@ interface SnippetStore {
      * that lost, gained or duplicated an entry, and the error must not carry the [Snippet] values
      * themselves — they hold commands.
      *
-     * Content changes in the result are saved either way, but the new order itself is dropped when
-     * the store cannot read where it keeps it — a caller that shows the order back to the user has
-     * to expect it to come back as it was on the next read.
+     * If the order record cannot be read, a content-only edit remains possible. An operation that
+     * would also change the order must leave both untouched so the folder cannot be partially moved.
      */
     fun reorder(transform: (List<Snippet>) -> List<Snippet>)
 }

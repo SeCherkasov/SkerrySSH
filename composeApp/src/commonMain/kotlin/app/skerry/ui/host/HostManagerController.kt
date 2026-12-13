@@ -15,7 +15,8 @@ import app.skerry.shared.ssh.isRdp
 import app.skerry.shared.ssh.isRemoteDesktop
 import app.skerry.shared.ssh.SshConfigHost
 import app.skerry.shared.ssh.SshConfigImport
-import app.skerry.shared.vault.Credential
+import app.skerry.shared.host.VaultHostStore
+import app.skerry.shared.ssh.SshConfigImportPlan
 import app.skerry.shared.tag.normalizeTags
 import app.skerry.ui.design.filteredIndexToFull
 
@@ -162,24 +163,20 @@ class HostManagerController(
         return id
     }
 
-    /**
-     * Import hosts parsed from an `ssh_config` file: plans the [selected] aliases into profiles
-     * (resolving ProxyJump within the batch, filling [defaultUser] where the config omits `User`)
-     * using this controller's id generator, persists them, and returns how many were created.
-     */
-    fun importSshConfig(
+    /** Storage phase of [SshConfigImportEdit]; publishing is a separate, revision-guarded reload. */
+    internal fun persistSshConfig(
         parsed: List<SshConfigHost>,
         selected: Set<String>,
         defaultUser: String?,
-        existingLabels: Set<String> = emptySet(),
-        saveCredentials: (List<Credential>) -> Unit = {},
-    ): Int {
-        val plan = SshConfigImport.plan(parsed, selected, defaultUser, newId, existingLabels)
-        // Credentials first: the hosts about to be written already reference them by id, and a crash
-        // in between would otherwise leave profiles pointing at secrets that never existed.
-        saveCredentials(plan.credentials)
-        importHosts(plan.hosts)
-        return plan.hosts.size
+        beforeCommit: () -> Unit = {},
+    ): SshConfigImportPlan {
+        val persistent = store as? VaultHostStore
+        if (persistent != null) return persistent.importSshConfig(parsed, selected, defaultUser, newId, beforeCommit)
+        // In-memory design previews have no persistent vault.
+        val plan = SshConfigImport.plan(parsed, selected, defaultUser, newId)
+        beforeCommit()
+        store.putAll(plan.hosts)
+        return plan
     }
 
     /** Persist the VNC "Resize to window" toggle changed from a live session (unknown id: no-op). */

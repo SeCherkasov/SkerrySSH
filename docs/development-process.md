@@ -57,8 +57,9 @@ on the diff base and change kind. Failed or interrupted checks never become gree
 
 For tests the runner clears only that leaf task's XML directory, executes the explicit task with
 `--rerun`, then checks that task's JUnit XML. Missing, malformed, failing or entirely skipped results
-are refused. `sync-wire` currently has no test sources; its builds and consumer tests cover integration,
-not a direct suite. Direct Gradle commands remain useful iterations but produce no receipts.
+are refused. `sync-wire:test` runs synthetic JSON compatibility fixtures with the client/server
+serialization settings; consumer tests cover integration. Direct Gradle commands remain useful
+iterations but produce no receipts.
 
 Evidence is private and worktree-local in `.git/skerry-harness-v2/`. State updates are atomic and
 locked. A separate user-wide build lock prevents two managed runs in different worktrees/clones.

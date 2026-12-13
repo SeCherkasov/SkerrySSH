@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="conn_ssh_import_failed">无法完成导入。请重试。</string>
+</resources>

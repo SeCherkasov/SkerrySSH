@@ -13,6 +13,11 @@ kotlin {
 dependencies {
     // api: the contract's @Serializable types are visible to consumers together with their serializers.
     api(libs.kotlinx.serialization.json)
+    testImplementation(kotlin("test"))
+}
+
+tasks.withType<Test> {
+    useJUnitPlatform()
 }
 
 // Kover coverage — applied via pluginManager; the classpath comes from the root buildscript.

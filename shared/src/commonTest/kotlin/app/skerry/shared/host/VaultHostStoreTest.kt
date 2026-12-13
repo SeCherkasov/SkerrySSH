@@ -288,6 +288,37 @@ class VaultHostStoreTest {
         assertEquals(setOf("a", "b"), vault.batches.single().map { it.id }.toSet())
     }
 
+    @Test
+    fun `SSH import wipes every batch payload on success and failure and refuses unreadable order`() {
+        val backing = FakeVault()
+        val vault = BatchVault(backing)
+        val store = VaultHostStore(vault)
+        val parsed = app.skerry.shared.ssh.SshConfigParser.parse("""
+            Host web
+              HostName example.com
+              IdentityFile ~/.ssh/test
+        """.trimIndent()).hosts
+        var next = 0
+        vault.fail = true
+        assertFailsWith<IllegalStateException> {
+            store.importSshConfig(parsed, setOf("web"), "root", { "id-${next++}" })
+        }
+        assertEquals(emptyList(), backing.records())
+        assertEquals(setOf(RecordType.CREDENTIAL, RecordType.HOST, RecordType.GROUP), vault.batches.single().map { it.type }.toSet())
+        assertTrue(vault.batches.flatten().all { write -> write.payload.all { it == 0.toByte() } })
+        vault.fail = false
+        vault.batches.clear()
+        store.importSshConfig(parsed, setOf("web"), "root", { "id-${next++}" })
+        assertEquals(1, vault.batches.size)
+        assertTrue(vault.batches.flatten().all { write -> write.payload.all { it == 0.toByte() } })
+        backing.unreadable += WorkspaceLayoutStore.LAYOUT_ID
+        vault.batches.clear()
+        assertFailsWith<IllegalStateException> {
+            store.importSshConfig(parsed, setOf("web"), "root", { "id-${next++}" })
+        }
+        assertTrue(vault.batches.isEmpty())
+    }
+
     private class BatchVault(private val backing: FakeVault) : Vault by backing {
         val batches = mutableListOf<List<VaultWrite>>()
         var fail = false

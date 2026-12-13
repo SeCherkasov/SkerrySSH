@@ -202,6 +202,11 @@ class CredentialManagerController(
         credentials = store.all()
     }
 
+    /** Called only after the combined SSH import snapshot has committed. */
+    internal fun recordImported(imported: List<Credential>) {
+        imported.forEach { record(it.id, CredentialUsageLog::recordAdded) }
+    }
+
     fun delete(id: String) {
         store.remove(id)
         // The trail dies with the secret: keeping it would let a deleted key's history reappear

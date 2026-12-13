@@ -162,6 +162,28 @@ class TeamScopeAclTest {
         val all = client.listScopes(owner.accessToken).body<TeamScopesResponse>().scopes.sortedBy { it.scopeId }
         assertEquals(listOf("prod", "staging"), all.map { it.scopeId })
         assertEquals(listOf(1, 2), all.map { it.memberCount })
+
+        client.revokeScope(owner.accessToken, "staging", "editor@x.io")
+        client.revokeScope(owner.accessToken, "staging", "owner@x.io")
+        assertTrue(client.listScopes(editor.accessToken).body<TeamScopesResponse>().scopes.isEmpty())
+        val empty = client.listScopes(owner.accessToken).body<TeamScopesResponse>().scopes.single { it.scopeId == "staging" }
+        assertEquals(0, empty.memberCount)
+        assertNull(empty.envelope)
+
+        val second = "another-team"
+        assertEquals(HttpStatusCode.Created, client.post("/teams") {
+            bearerAuth(owner.accessToken)
+            contentType(ContentType.Application.Json)
+            setBody(TeamCreateRequest(second))
+        }.status)
+        assertEquals(HttpStatusCode.Created, client.post("/teams/$second/scopes") {
+            bearerAuth(owner.accessToken)
+            contentType(ContentType.Application.Json)
+            setBody(TeamScopeCreateRequest("prod", byteArrayOf(42).b64()))
+        }.status)
+        val prod = client.listScopes(owner.accessToken).body<TeamScopesResponse>().scopes.single { it.scopeId == "prod" }
+        assertEquals(1, prod.memberCount)
+        assertEquals(byteArrayOf(5).b64(), prod.envelope)
     }
 
     @Test
