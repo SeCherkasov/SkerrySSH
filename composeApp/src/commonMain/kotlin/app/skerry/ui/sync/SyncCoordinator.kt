@@ -1,6 +1,7 @@
 package app.skerry.ui.sync
 
 import app.skerry.shared.platformName
+import app.skerry.shared.share.SessionShareClient
 import app.skerry.shared.sync.AccountSummary
 import app.skerry.shared.sync.DeviceInfo
 import app.skerry.shared.sync.DeviceLocalRecords
@@ -306,6 +307,7 @@ class SyncCoordinator(
         val epoch: Long,
         val link: ServerLink,
         val team: TeamClient?,
+        val share: SessionShareClient?,
     )
 
     // @Volatile: written/read from independent coroutines on [scope] (Dispatchers.Default thread pool):
@@ -376,13 +378,13 @@ class SyncCoordinator(
     }
 
     private fun newLiveSession(c: SyncClient, s: SyncSession, epoch: Long, link: ServerLink): LiveSession {
-        val team = (c as? TeamClient)?.let { delegate ->
-            AuthenticatedTeamClient(delegate, object : TeamRequests {
-                override suspend fun <T> run(operation: suspend (SyncSession) -> T): T =
-                    onTeamRequest(c, epoch, operation)
-            })
+        val requests = object : TeamRequests {
+            override suspend fun <T> run(operation: suspend (SyncSession) -> T): T =
+                onTeamRequest(c, epoch, operation)
         }
-        return LiveSession(c, s, epoch, link, team)
+        val team = (c as? TeamClient)?.let { AuthenticatedTeamClient(it, requests) }
+        val share = (c as? SessionShareClient)?.let { AuthenticatedShareClient(it, requests) }
+        return LiveSession(c, s, epoch, link, team, share)
     }
 
     /** Refresh a rejected Teams request once, scoped to the transport and generation that began it. */
@@ -413,7 +415,7 @@ class SyncCoordinator(
     /** The session-sharing relay of the live session, paired the same way as [currentTeamLink]. */
     fun currentShareLink(): ShareLink? {
         val live = liveRef ?: return null
-        val relay = live.client as? app.skerry.shared.share.SessionShareClient ?: return null
+        val relay = live.share ?: return null
         return ShareLink(live.session, relay)
     }
 
@@ -1668,7 +1670,7 @@ class SyncCoordinator(
         if (live.session !== stale) return RefreshResult.StandDown
         // Same generation: a rotation is the same session with new tokens, and the subscriptions that
         // belong to it must keep running.
-        liveRef = LiveSession(live.client, fresh, live.epoch, live.link, live.team)
+        liveRef = LiveSession(live.client, fresh, live.epoch, live.link, live.team, live.share)
         resealRefreshToken(fresh)
         return RefreshResult.Refreshed
     }
