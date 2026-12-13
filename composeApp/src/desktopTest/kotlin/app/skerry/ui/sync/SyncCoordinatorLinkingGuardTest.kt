@@ -222,6 +222,47 @@ class SyncCoordinatorLinkingGuardTest {
         }
     }
 
+    @Test
+    fun `disconnect cancels a linking request without waiting for its network gate`() = runBlocking<Unit> {
+        initializeVaultCrypto()
+        val vault = localVault()
+        val gate = CompletableDeferred<Unit>()
+        val client = FakeAccountClient(crypto, account, existingAccountPassword = accountPassword, loginGate = gate)
+        val sut = coordinator(vault, client)
+        try {
+            sut.connect(serverUrl, account, accountPassword.toCharArray())
+            awaitSync("the connect to reach login") { client.loggingIn.await() }
+            sut.disconnect()
+            sut.status.awaitStatus("disconnect without releasing the network gate") { it is SyncStatus.Disabled }
+            assertEquals(1, client.closeCalls)
+            assertTrue(!gate.isCompleted, "teardown must cancel the request")
+        } finally {
+            gate.complete(Unit)
+            sut.close()
+        }
+    }
+
+    @Test
+    fun `locking cancels linking before account password adoption`() = runBlocking<Unit> {
+        initializeVaultCrypto()
+        val vault = localVault()
+        val gate = CompletableDeferred<Unit>()
+        val client = FakeAccountClient(crypto, account, existingAccountPassword = accountPassword, loginGate = gate)
+        val sut = coordinator(vault, client, configuredStore())
+        try {
+            sut.connect(serverUrl, account, accountPassword.toCharArray())
+            awaitSync("the connect to reach login") { client.loggingIn.await() }
+            sut.pauseForLock()
+            sut.status.awaitStatus("lock without releasing the network gate") { it is SyncStatus.Configured }
+            assertEquals(1, client.closeCalls)
+            assertTrue(vault.verifyPassword(vaultPassword.toCharArray()))
+            assertTrue(!gate.isCompleted)
+        } finally {
+            gate.complete(Unit)
+            sut.close()
+        }
+    }
+
     /** A well-formed pairing code for [serverUrl] whose envelope opens under no key — the claim fails after the call. */
     private fun pairingPayload() = PairingPayload(serverUrl, "code-1", ByteArray(32) { 7 }).encode()
 
