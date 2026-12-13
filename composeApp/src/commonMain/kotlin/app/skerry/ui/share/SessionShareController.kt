@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -115,6 +116,10 @@ class SessionShareController(
 
     private var job: Job? = null
     private var live: SessionShareHost? = null
+
+    // A refusal must reach the socket before admitting another request whose ACK it could erase.
+    // Guarded by stateLock; the host identity keeps old-share cleanup away from a newer refusal.
+    private var denialInFlight: SessionShareHost? = null
 
     // Which share() call the state belongs to. Stopping a share is asynchronous (the goodbye is sent
     // before the socket coroutine unwinds), so a re-share can start while the previous one is still
@@ -291,11 +296,10 @@ class SessionShareController(
                         // read would put a "wants control" row over a session the viewer was
                         // let into in the meantime. Nothing to decide either when the session
                         // is locked read-only — no answer the host could give would change it.
-                        if (it.inputAllowed || it.inputLocked || !controlGate.admits(account)) it
-                        else {
-                            admitted = true
-                            it.copy(controlRequestPending = true, controlRequestBy = account)
-                        }
+                        if (it.inputAllowed || it.inputLocked || denialInFlight === live) return@updateOurs it
+                        if (!controlGate.admits(account)) return@updateOurs it
+                        admitted = true
+                        it.copy(controlRequestPending = true, controlRequestBy = account)
                     }
                     admitted
                 },
@@ -338,10 +342,30 @@ class SessionShareController(
         if (grant) {
             setInputAllowed(true)
         } else {
-            controlGate.answered(granted = false)
-            updateLive { it.copy(controlRequestPending = false, controlRequestBy = null) }
-            val host = live ?: return
-            scope.launch { runCatching { host.announceControl(false) } }
+            val host = synchronized(stateLock) {
+                val current = state as? ShareUiState.Live ?: return@synchronized null
+                val sharing = live ?: return@synchronized null
+                if (!current.controlRequestPending || denialInFlight === sharing) return@synchronized null
+                controlGate.answered(granted = false)
+                state = current.copy(controlRequestPending = false, controlRequestBy = null)
+                denialInFlight = sharing
+                sharing
+            } ?: return
+            // Start outside the monitor. Undispatched entry guarantees finally also runs when the
+            // scope is already cancelled; all socket/crypto work stays outside stateLock.
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    host.announceControl(false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // A broken relay is handled by the share's own read loop.
+                } finally {
+                    synchronized(stateLock) {
+                        if (denialInFlight === host) denialInFlight = null
+                    }
+                }
+            }
         }
     }
 
@@ -371,6 +395,7 @@ class SessionShareController(
             running = job
             job = null
             live = null
+            denialInFlight = null
             sharedPaneId = null
             if (state !is ShareUiState.Failed) state = ShareUiState.Off
         }
