@@ -72,13 +72,13 @@ fun encodeUserMessage(events: List<MoshUserEvent>): ByteArray {
         when (event) {
             is MoshUserEvent.Keystroke -> {
                 val keystroke = WireWriter()
-                keystroke.bytesField(1, event.keys)
+                keystroke.bytesField(4, event.keys)
                 instruction.bytesField(2, keystroke.toByteArray())
             }
             is MoshUserEvent.Resize -> {
                 val resize = WireWriter()
-                resize.varintField(1, event.cols.toULong())
-                resize.varintField(2, event.rows.toULong())
+                resize.varintField(5, event.cols.toULong())
+                resize.varintField(6, event.rows.toULong())
                 instruction.bytesField(3, resize.toByteArray())
             }
         }
@@ -116,7 +116,7 @@ fun decodeHostMessage(payload: ByteArray): List<MoshHostUpdate> {
                     val hostBytes = WireReader(instruction.readBytes())
                     while (hostBytes.hasMore()) {
                         when (val f = hostBytes.readTag()) {
-                            1 -> updates += MoshHostUpdate.Bytes(hostBytes.readBytes())
+                            4 -> updates += MoshHostUpdate.Bytes(hostBytes.readBytes())
                             else -> hostBytes.skipField(f)
                         }
                     }
@@ -127,18 +127,18 @@ fun decodeHostMessage(payload: ByteArray): List<MoshHostUpdate> {
                     var rows = 0
                     while (resize.hasMore()) {
                         when (val f = resize.readTag()) {
-                            1 -> cols = resize.readVarint().toInt()
-                            2 -> rows = resize.readVarint().toInt()
+                            5 -> cols = resize.readVarint().toInt()
+                            6 -> rows = resize.readVarint().toInt()
                             else -> resize.skipField(f)
                         }
                     }
                     updates += MoshHostUpdate.Resize(cols, rows)
                 }
-                4 -> {
+                7 -> {
                     val ack = WireReader(instruction.readBytes())
                     while (ack.hasMore()) {
                         when (val f = ack.readTag()) {
-                            1 -> updates += MoshHostUpdate.EchoAck(ack.readVarint())
+                            8 -> updates += MoshHostUpdate.EchoAck(ack.readVarint())
                             else -> ack.skipField(f)
                         }
                     }

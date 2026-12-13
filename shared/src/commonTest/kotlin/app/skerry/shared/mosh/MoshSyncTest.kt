@@ -194,7 +194,7 @@ internal fun encodeHostBytesDiff(data: ByteArray): ByteArray {
         return out.toByteArray()
     }
 
-    val hostBytes = byteArrayOf(0x0A) + varint(data.size) + data
+    val hostBytes = byteArrayOf(0x22) + varint(data.size) + data
     val instruction = byteArrayOf(0x12) + varint(hostBytes.size) + hostBytes
     return byteArrayOf(0x0A) + varint(instruction.size) + instruction
 }
