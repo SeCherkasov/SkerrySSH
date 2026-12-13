@@ -52,6 +52,8 @@ import app.skerry.shared.snippet.VaultSnippetStore
 
 /** Typed cause of a Teams operation failure (text in the UI layer, syncFailureText style). */
 enum class TeamsFailure {
+    /** The session cannot be renewed; reconnect to the sync server. */
+    SessionEnded,
     NotConnected, VaultLocked, NoRecipientKey, RecipientKeyChanged, AlreadyInvited, NoSuchAccount,
     KeyMissing, Network, Protocol, Forbidden, VaultUnreadable,
     RecordTooLarge, RequestTooLarge,
@@ -111,7 +113,8 @@ enum class TeamsFailure {
  */
 internal fun SyncException.Kind?.toTeamsFailure(status: Int? = null): TeamsFailure = when (this) {
     SyncException.Kind.NETWORK -> TeamsFailure.Network
-    SyncException.Kind.UNAUTHORIZED, SyncException.Kind.FORBIDDEN -> TeamsFailure.Forbidden
+    SyncException.Kind.UNAUTHORIZED -> TeamsFailure.SessionEnded
+    SyncException.Kind.FORBIDDEN -> TeamsFailure.Forbidden
     SyncException.Kind.NOT_FOUND -> TeamsFailure.NoSuchAccount
     SyncException.Kind.CONFLICT -> TeamsFailure.AlreadyInvited
     SyncException.Kind.TOO_MANY_REQUESTS -> TeamsFailure.TooManyRequests

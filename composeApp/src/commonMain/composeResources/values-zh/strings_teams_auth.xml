@@ -1,0 +1,3 @@
+<resources>
+    <string name="lib_teams_err_session_ended">会话已结束。请在同步设置中重新连接。</string>
+</resources>
