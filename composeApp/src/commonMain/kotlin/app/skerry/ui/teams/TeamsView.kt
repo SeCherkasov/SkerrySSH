@@ -17,7 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -157,7 +156,7 @@ private fun TeamsLiveView(tc: TeamsCoordinator) {
     var selectedId by remember { mutableStateOf<String?>(null) }
     // Reread counter for team-vault stores: incremented after each operation/sync.
     var tick by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) { tc.refresh(); tc.syncAll(); tick++ }
+    PullTeams(tc) { tick++ }
 
     var showCreate by remember { mutableStateOf(false) }
     // The team the invite dialog was opened for, not a Boolean: see InviteMemberDialogForTeam.

@@ -54,6 +54,7 @@ class SyncCoordinatorLockPauseTest {
      * [registerGate], when given, holds `register` open so a connect can be caught mid-flight.
      */
     private class WatchCountingClient(private val registerGate: CompletableDeferred<Unit>? = null) : SyncClient {
+        val closes = AtomicInteger(0)
         val watchers = AtomicInteger(0)
         val peakWatchers = AtomicInteger(0)
         val registering = CompletableDeferred<Unit>()
@@ -75,7 +76,7 @@ class SyncCoordinatorLockPauseTest {
         }
 
         override suspend fun ping(): Boolean = true
-        override suspend fun close() {}
+        override suspend fun close() { closes.incrementAndGet() }
         override suspend fun login(accountId: String, authKey: ByteArray, device: DeviceInfo): SyncSession = nope()
         override suspend fun changePassword(accountId: String, currentAuthKey: ByteArray, newAuthKey: ByteArray, newWrappedDataKey: ByteArray, device: DeviceInfo): SyncSession = nope()
         override suspend fun fetchWrappedDataKey(session: SyncSession): ByteArray = nope()
@@ -105,6 +106,55 @@ class SyncCoordinatorLockPauseTest {
     )
 
     @Test
+    fun `a suspended manual pull cannot hold the client open behind the lock screen`() = runBlocking {
+        initializeVaultCrypto()
+        val vault = localVault()
+        val client = WatchCountingClient()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val cycles = AtomicInteger()
+        val sut = SyncCoordinator(
+            clientFactory = { client },
+            crypto = crypto,
+            vault = vault,
+            engineFactory = {
+                SyncRunner {
+                    if (cycles.incrementAndGet() == 2) {
+                        entered.complete(Unit)
+                        try {
+                            release.await()
+                        } finally {
+                            if (!release.isCompleted) cancelled.complete(Unit)
+                        }
+                    }
+                    SyncOutcome(pulled = 0, pushed = 0, cursor = 0L)
+                }
+            },
+        )
+        try {
+            sut.connect(serverUrl, account, password.toCharArray())
+            sut.status.awaitStatus("online") { it is SyncStatus.Online }
+            sut.syncNow()
+            withTimeout(5_000) { entered.await() }
+            vault.lock()
+            sut.pauseForLock()
+            withTimeout(5_000) { while (client.closes.get() == 0) delay(10) }
+            assertEquals(1, client.closes.get())
+            assertEquals(null, sut.currentSession())
+            assertTrue(cancelled.isCompleted)
+            assertTrue(vault.unlock(password.toCharArray()) is UnlockResult.Success)
+            sut.resumeAfterUnlock()
+            sut.status.awaitStatus("online after unlock") { it is SyncStatus.Online }
+            withTimeout(5_000) { while (client.watchers.get() != 1) delay(10) }
+            assertEquals(1, client.peakWatchers.get())
+        } finally {
+            release.complete(Unit)
+            sut.close()
+        }
+    }
+
+    @Test
     fun `locking stops live sync and unlocking brings it back`() = runBlocking {
         initializeVaultCrypto()
         val vault = localVault()
@@ -122,6 +172,9 @@ class SyncCoordinatorLockPauseTest {
             withTimeout(5_000) { sut.status.first { it is SyncStatus.Configured } }
             withTimeout(5_000) { while (client.watchers.get() != 0) delay(10) }
 
+            assertEquals(1, client.closes.get())
+            assertEquals(null, sut.currentSession())
+
             // Unlock: sync resumes on its own, no password retyped and no manual "Sync".
             assertTrue(vault.unlock(password.toCharArray()) is UnlockResult.Success)
             sut.resumeAfterUnlock()
@@ -134,7 +187,7 @@ class SyncCoordinatorLockPauseTest {
     }
 
     @Test
-    fun `locking during a connect stops the subscriptions that connect publishes`() = runBlocking {
+    fun `locking cancels an uncommitted first link without saving credentials`() = runBlocking {
         initializeVaultCrypto()
         val vault = localVault()
         val gate = CompletableDeferred<Unit>()
@@ -142,40 +195,35 @@ class SyncCoordinatorLockPauseTest {
         val sut = coordinator(vault, client)
         try {
             sut.connect(serverUrl, account, password.toCharArray())
-            awaitSync("the connect to reach register") { client.registering.await() } // the connect now holds opMutex
-
-            // The vault locks mid-connect. The pause queues behind the connect on opMutex and tears down
-            // what it published; without that, live sync survives the lock unnoticed.
+            awaitSync("registration to start") { client.registering.await() }
             vault.lock()
             sut.pauseForLock()
+            withTimeout(5_000) { sut.status.first { it is SyncStatus.Disabled } }
             gate.complete(Unit)
-
-            sut.status.awaitStatus("the status to come Configured") { it is SyncStatus.Configured }
-            withTimeout(5_000) { while (client.watchers.get() != 0) delay(10) }
-            delay(200) // and it stays down: nothing restarts them behind the lock screen
+            assertEquals(1, client.closes.get())
             assertEquals(0, client.watchers.get())
-            assertTrue(sut.status.value is SyncStatus.Configured)
+            assertEquals(null, sut.savedConfig)
+            assertEquals(null, sut.currentSession())
         } finally {
+            gate.complete(Unit)
             sut.close()
         }
     }
 
     @Test
-    fun `a connect that starts after the pause does not publish a live session`() = runBlocking {
+    fun `a connect that starts after the pause cannot start registration`() = runBlocking {
         initializeVaultCrypto()
         val vault = localVault()
         val client = WatchCountingClient()
         val sut = coordinator(vault, client)
         try {
-            // The other ordering of the same race: the pause wins opMutex first and finds no session to
-            // stop, so the connect behind it has to undo its own live half — nothing else is left to.
             sut.pauseForLock()
-            delay(100) // let the pause run to completion, so it cannot tear the connect down for us
-            sut.connect(serverUrl, account, password.toCharArray())
-
-            sut.status.awaitStatus("the status to come Configured") { it is SyncStatus.Configured }
-            delay(200)
-            assertEquals(0, client.watchers.get(), "no live-pull may survive behind a locked vault")
+            val secret = password.toCharArray()
+            sut.connect(serverUrl, account, secret)
+            assertTrue(secret.all { it == ' ' })
+            assertTrue(sut.status.value is SyncStatus.Disabled)
+            assertEquals(false, client.registering.isCompleted)
+            assertEquals(0, client.watchers.get())
         } finally {
             sut.close()
         }

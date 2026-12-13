@@ -2,7 +2,6 @@ package app.skerry.ui.sync
 
 import app.skerry.shared.platformName
 import app.skerry.shared.sync.AccountSummary
-import app.skerry.shared.sync.MAX_ACCOUNT_ID_CHARS
 import app.skerry.shared.sync.DeviceInfo
 import app.skerry.shared.sync.DeviceLocalRecords
 import app.skerry.shared.sync.RemoteDevice
@@ -19,15 +18,15 @@ import app.skerry.shared.sync.KeyedStateStore
 import app.skerry.shared.sync.SyncSettings
 import app.skerry.shared.sync.SyncSettingsStore
 import app.skerry.shared.sync.WebAccessClient
-import app.skerry.shared.vault.DataKey
 import app.skerry.shared.vault.MasterKey
 import app.skerry.shared.vault.RecordType
-import app.skerry.shared.vault.UnlockResult
 import app.skerry.shared.vault.Vault
 import app.skerry.shared.vault.VaultCrypto
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -154,58 +153,68 @@ class SyncCoordinator(
     @Volatile
     private var pendingReplace: PendingReplace? = null
 
-    /**
-     * A user-initiated linking operation ([connect]/[claimPairing]/[confirmPasswordReplace]) is in flight.
-     * What the double-submit guard reads — not [SyncStatus.Busy], which the silent keep-connected restore
-     * ([restoreSession]) raises just the same: a restore that happened to start first turned the user's own
-     * connect into a no-op, with nothing on screen to say the tap did anything (issue #278). Set on the
-     * calling (main) thread before the launch; released by the operation ITSELF, the moment what it was
-     * going to do is decided — in [activateSession], with the session live and the first cycle about to
-     * publish it. What is left of the operation then needs no guard: [opMutex] serializes it and the
-     * next connect simply queues behind it, instead of being dropped in silence (issue #328).
-     * Failure and password-replace results release it before publication too, so an immediate retry
-     * can queue behind their cleanup. The `finally` around each launch is the cancellation backstop.
-     * @Volatile because the release runs on
-     * [scope] and the guard reads it without the lock.
-     *
-     * Deliberately NOT keyed on the status alone: [_status] is written from a dozen places that never
-     * took the guard — a background cycle on the previous session, [disconnect], [pauseForLock] — and any
-     * of them landing in the window between [beginLinking] and the operation's own first status would
-     * hand the guard back for an operation that has not begun.
-     */
-    @Volatile
-    private var linkingInFlight = false
-
-    /**
-     * Which linking operation [linkingInFlight] currently stands for. A connect that pauses on the
-     * confirmation publishes [SyncStatus.NeedsPasswordReplaceConfirm] and only then unwinds to its own
-     * clear, so the user can confirm inside that window: without a token the confirmed re-run would raise
-     * the flag and the paused connect's clear would drop it again, leaving the re-run running with the
-     * guard down.
-     */
-    @Volatile
-    private var linkingGeneration = 0
-
-    // Both halves are read-modify-write across two threads (taken on the main thread, released on
-    // [scope]), so the token check and the clear have to be one step: a whole beginLinking landing between
-    // endLinking's read and its write would otherwise clear the guard for the operation that just took it.
+    // A user action can supersede silent restore, but repeated submits cannot race one another.
+    // The generation and job are installed together before launch. The same lock protects the
+    // pending password so cancellation cannot miss an in-progress handoff to confirmation.
     private val linkingLock = SynchronizedObject()
+    private var linkingInFlight = false
+    @Volatile
+    private var operationGeneration = 0L
+    private var linkingJob: Job? = null
+    private var restoreJob: Job? = null
+    // Track manual, reachability and unlock pulls so a stalled request cannot block retirement.
+    private val requestedPulls = mutableSetOf<Job>()
 
-    /** Take the linking guard for a new operation; the token identifies it to [endLinking]. */
-    private fun beginLinking(): Int = synchronized(linkingLock) {
-        linkingInFlight = true
-        linkingGeneration += 1
-        linkingGeneration
+    private fun invalidateOperations() = synchronized(linkingLock) {
+        operationGeneration += 1
+        requestedPulls.toList().forEach { it.cancel() }
+        linkingJob?.cancel()
+        restoreJob?.cancel()
+        linkingInFlight = false
     }
 
-    /** Release the linking guard, unless another operation has taken it over since [beginLinking]. */
-    private fun endLinking(generation: Int) = synchronized(linkingLock) {
-        if (linkingGeneration == generation) linkingInFlight = false
+    private fun checkOperation(generation: Long) {
+        if (generation != operationGeneration || lockPaused) throw CancellationException("Sync attempt superseded")
     }
 
-    /** Publish this attempt's result only after it can admit the caller's next linking action. */
-    private fun reportLinkingResult(status: SyncStatus, linking: Int?) {
-        if (linking != null) endLinking(linking)
+    private fun launchLinking(password: CharArray, operation: suspend (CharArray, Long) -> Unit) {
+        val job = synchronized(linkingLock) {
+            if (linkingInFlight || lockPaused) {
+                password.fill(' ')
+                return
+            }
+            val owned = password.copyOf()
+            password.fill(' ')
+            val generation = ++operationGeneration
+            restoreJob?.cancel()
+            linkingJob?.cancel()
+            linkingInFlight = true
+            clearPendingReplace()
+            val next = scope.launch(start = CoroutineStart.LAZY) {
+                opMutex.withLock { operation(owned, generation) }
+            }
+            linkingJob = next
+            // A cancellation before the coroutine starts bypasses its finally.
+            next.invokeOnCompletion {
+                owned.fill(' ')
+                endLinking(generation)
+            }
+            _status.value = SyncStatus.Busy
+            next
+        }
+        job.start()
+    }
+
+    private fun endLinking(generation: Long) = synchronized(linkingLock) {
+        if (operationGeneration == generation) linkingInFlight = false
+    }
+
+    /** Release the guard before publication so a retry from the status collector is accepted. */
+    private fun reportLinkingResult(status: SyncStatus, linking: Long?): Unit = synchronized(linkingLock) {
+        if (linking != null) {
+            if (operationGeneration != linking) return
+            linkingInFlight = false
+        }
         _status.value = status
     }
 
@@ -214,7 +223,7 @@ class SyncCoordinator(
     // wrong: a decline that lands first leaves the ACCOUNT password stashed behind an already-locked vault,
     // and one that lands between the stash and the status puts the question on screen with nothing left
     // able to answer it (both buttons no-op on a null stash).
-    private val pendingLock = SynchronizedObject()
+    private val pendingLock get() = linkingLock
 
     /**
      * Publish the pause: stash the connect's params under an owned copy of the password and put the
@@ -226,9 +235,9 @@ class SyncCoordinator(
         accountId: String,
         password: CharArray,
         keepConnected: Boolean,
-        linking: Int?,
+        linking: Long?,
     ): Boolean = synchronized(pendingLock) {
-        if (lockPaused) return false
+        if (lockPaused || linking != operationGeneration) return false
         clearPendingReplace() // a superseded pause's password is not left behind
         pendingReplace = PendingReplace(serverUrl, accountId, password.copyOf(), keepConnected)
         reportLinkingResult(SyncStatus.NeedsPasswordReplaceConfirm(serverUrl, accountId), linking)
@@ -275,6 +284,7 @@ class SyncCoordinator(
 
     /** Sealing the refresh token under the vault dataKey for "keep connected" (see [SealedTokenCodec]). */
     private val tokens = SealedTokenCodec(crypto)
+    private val recovery = SyncSessionRecovery(tokens)
 
     /**
      * Current "what to sync" for the UI (WHAT SYNCS section). Refreshed from the vault via
@@ -303,6 +313,24 @@ class SyncCoordinator(
     // reference while startWatch still sees a stale one and starts a watch on a dead client.
     @Volatile
     private var liveRef: LiveSession? = null
+
+    // A lock keeps the authenticated session for passwordless resume, never an open transport.
+    private class PausedSession(val session: SyncSession, val link: ServerLink)
+    @Volatile
+    private var pausedSession: PausedSession? = null
+
+    /** Called under opMutex. Detach first, then close exactly the client we just took back. */
+    private suspend fun retireClient(forUnlock: Boolean) {
+        val previous = syncMutex.withLock {
+            val live = liveRef
+            if (!forUnlock) pausedSession = null
+            if (forUnlock && live != null) pausedSession = PausedSession(live.session, live.link)
+            liveRef = null
+            sessionEpoch++
+            live?.client
+        }
+        if (previous != null) withContext(NonCancellable) { runCatching { previous.close() } }
+    }
 
     // Read as two fields, a caller can be scheduled between them and pick up one server's client with
     // another server's session — a token of the account on one server sent to the other (issue #240).
@@ -373,7 +401,7 @@ class SyncCoordinator(
      *   open is a lie for every caller, not only for the tests that wait on it and then assert the
      *   release (issue #365).
      */
-    private inner class AttemptClient(private val linking: Int? = null) {
+    private inner class AttemptClient(private val linking: Long? = null, private val isCurrent: () -> Boolean = { true }) {
         private var client: SyncClient? = null
 
         /** Take ownership of a freshly opened client. */
@@ -407,7 +435,7 @@ class SyncCoordinator(
         /** Report the attempt's result, with everything it owned already given back. */
         suspend fun report(status: SyncStatus) {
             release()
-            reportLinkingResult(status, linking)
+            synchronized(linkingLock) { if (isCurrent()) reportLinkingResult(status, linking) }
         }
     }
 
@@ -512,6 +540,13 @@ class SyncCoordinator(
     private val pairMutex = Mutex()
 
     init {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) { opMutex.withLock { retireClient(forUnlock = false) } }
+            }
+        }
         migrateLegacyReconcileMarker()
         // Restore the link after a restart: no session/tokens in memory, but show the saved
         // server/account as Configured — the UI offers "reconnect" with one password, no retyping.
@@ -531,7 +566,7 @@ class SyncCoordinator(
                 previous = now
                 if (!cameUp || lockPaused) return@collect
                 if (session != null) {
-                    if ((_status.value as? SyncStatus.Failed)?.reason == SyncFailureReason.Network) runSync()
+                    if ((_status.value as? SyncStatus.Failed)?.reason == SyncFailureReason.Network) requestPull(manual = false)
                 } else {
                     restoreSession()
                 }
@@ -549,6 +584,7 @@ class SyncCoordinator(
      * process/test teardown. Does not touch the saved link (that's [disconnect]).
      */
     fun close() {
+        invalidateOperations()
         clearPendingReplace()
         scope.cancel()
     }
@@ -564,255 +600,83 @@ class SyncCoordinator(
      * the account key (see [doConnect]).
      */
     fun connect(serverUrl: String, accountId: String, masterPassword: CharArray, keepConnected: Boolean = false) {
-        // Guard against a double launch: a repeat click while the previous connect/claim is still
-        // deciding would spawn a second Ktor client (pool/socket leak) and a status race. Calls come from UI
-        // handlers on the main thread, so check-then-set without CAS is enough (like panel busy flags).
-        if (linkingInFlight) {
-            masterPassword.fill(' ')
-            return
-        }
-        val linking = beginLinking()
-        // Set Busy synchronously, before launch: the onboarding form disables "Skip" on Busy. If we set
-        // Busy only in doConnect's first line, a dispatch window would remain where the status is still
-        // Disabled and Skip is active: proceeding to biometric enroll, the user would wrap it under a key
-        // that connect then replaces (account-key adoption race).
-        _status.value = SyncStatus.Busy
-        // A fresh connect supersedes any pending vault-password-replace confirmation: wipe its kept password.
-        clearPendingReplace()
-        // Copy synchronously and wipe the original before launch: the coroutine starts on
-        // Dispatchers.Default not immediately, and the caller may wipe the array first — otherwise
-        // deriveMasterKey would get an empty password (TOCTOU). The copy is owned by [doConnect] and
-        // wiped in its finally.
-        val owned = masterPassword.copyOf()
-        masterPassword.fill(' ')
-        scope.launch {
-            try {
-                opMutex.withLock { doConnect(serverUrl, accountId, owned, keepConnected, linking = linking) }
-            } finally {
-                // [doConnect] wipes the copy it was handed; this covers the connect that never got that
-                // far — cancelled while queued on [opMutex], with the password resident. A cancel that
-                // lands before the body is entered runs no `finally` at all and is not covered here;
-                // only [close] cancels this scope, and nothing in the app calls it.
-                owned.fill(' ')
-                endLinking(linking)
-            }
+        launchLinking(masterPassword) { owned, generation ->
+            doConnect(serverUrl, accountId, owned, keepConnected, linking = generation)
         }
     }
 
     // Under [opMutex] (see connect): session activation must not race with disconnect.
     // [linking]: the operation this connect is, if it is a user-initiated one — [activateSession] releases
     // its guard once the session is live.
-    private suspend fun doConnect(serverUrl: String, accountId: String, masterPassword: CharArray, keepConnected: Boolean, allowPasswordReplace: Boolean = false, linking: Int? = null) {
-        _status.value = SyncStatus.Busy
+    private suspend fun doConnect(
+        serverUrl: String, accountId: String, masterPassword: CharArray, keepConnected: Boolean,
+        allowPasswordReplace: Boolean = false, linking: Long,
+    ) {
+        val generation = linking
+        checkOperation(generation)
         val dataKey = vault.exportDataKey()
         if (dataKey == null) {
             masterPassword.fill(' ')
             reportLinkingResult(SyncStatus.Failed(SyncFailureReason.VaultLocked), linking)
             return
         }
-        // Keep key material in outer vars to wipe it in finally (zero-knowledge: masterKey is the
-        // Argon2id output, authKey is SRP material; no reason to hold them in heap until GC).
         var masterKey: MasterKey? = null
         var authKey: ByteArray? = null
-        // The client this connect opens, and the release that has to precede every status it
-        // publishes (see [AttemptClient], issues #308 and #365).
-        val attempt = AttemptClient(linking)
+        val attempt = AttemptClient(linking) { operationGeneration == generation }
         try {
-            // Argon2id inside try: heavy and may throw (up to OutOfMemoryError) — otherwise the password
-            // wouldn't be wiped (finally) and the status would be stuck on Busy forever.
             val mk = crypto.deriveMasterKey(masterPassword, crypto.deriveSyncSalt(accountId)).also { masterKey = it }
+            checkOperation(generation)
             val ak = crypto.deriveAuthKey(mk).also { authKey = it }
             val deviceId = configStore.load()?.takeIf { it.accountId == accountId }?.deviceId ?: deviceIdProvider()
-            val device = DeviceInfo(deviceId, deviceName, platformName)
             val syncClient = attempt.opened(clientFactory(serverUrl))
-
-            // The account (remote) password is the single source of truth: every device shares one
-            // account dataKey wrapped under it, so a synced device MUST unlock with the account password.
-            // [matchesVault] — is the typed password THIS vault's own unlock password? — decides the flow
-            // and whether the unlock password changes (issue #28). verifyPassword runs Argon2id over the
-            // vault salt; a rare user-initiated connect, so the extra derivation is acceptable.
-            val matchesVault = vault.verifyPassword(masterPassword.copyOf())
-            val link = ServerLink(serverUrl, accountId)
-            var adoptedKey = false
-            // Set when the server reports this device was revoked and this login reactivated it: the vault
-            // may still hold records the server purged while we were locked out, so we must re-mirror the
-            // server before the first push (see [activateSession]'s clearLocalRecords).
-            var reactivated = false
-            val newSession: SyncSession = if (matchesVault) {
-                // Establish the account under the vault's own password: register a new one (publishes our
-                // dataKey), or on CONFLICT log into our existing account and adopt its key. Adopting here
-                // never changes the unlock password (same password, at most a new dataKey → full re-pull).
-                try {
-                    syncClient.register(accountId, ak, crypto.wrapDataKey(mk, dataKey), device)
-                } catch (e: SyncException) {
-                    // CONFLICT: the account is already there. FORBIDDEN: the instance refuses NEW accounts
-                    // (closed registration, or the account cap) and answers before it ever looks at the id,
-                    // so an existing account gets the same 403. Both mean the account, if it exists, is
-                    // reachable only through login.
-                    if (e.kind != SyncException.Kind.CONFLICT && e.kind != SyncException.Kind.FORBIDDEN) throw e
-                    val s = try {
-                        syncClient.login(accountId, ak, device)
-                    } catch (failure: SyncException) {
-                        // A 401/404 after a 403 is ambiguous, and the server keeps it that way on purpose
-                        // (it hides "no such account" behind the wrong-password shape): either there is no
-                        // account on an instance that won't create one, or the account password was rotated
-                        // from another device and this vault still holds the old one. Reporting only the 403
-                        // would misname the second case — the refusal may be "registration limit reached",
-                        // which says nothing about a password — so the failure names both and carries the
-                        // server's own sentence as its detail. Every other login failure (throttled,
-                        // network, 5xx) is a fact of its own and survives untouched, as does the CONFLICT
-                        // path, where a 401 is an ordinary wrong password.
-                        if (e.kind == SyncException.Kind.FORBIDDEN &&
-                            (failure.kind == SyncException.Kind.UNAUTHORIZED || failure.kind == SyncException.Kind.NOT_FOUND)
-                        ) {
-                            attempt.report(SyncStatus.Failed(SyncFailureReason.RegistrationRefusedSignInFailed, e.message))
-                            return
-                        }
-                        throw failure
-                    }
-                    reactivated = s.reactivated
-                    if (reactivated) rememberReactivation(link)
-                    // Same password on both sides: nothing to re-wrap, only a possible key change.
-                    when (adoptAccountDataKey(syncClient, s, mk, masterPassword.copyOf())) {
-                        KeyAdoption.Adopted -> adoptedKey = true
-                        KeyAdoption.AlreadyOurs -> Unit // our own key came back — an ordinary reconnect
-                        // The login above already proved the typed password IS the account password, so
-                        // the account's wrap must open under it. One that doesn't means the account's
-                        // records are encrypted under a dataKey this device doesn't have (the wrap and
-                        // the verifier disagree — corrupted or partially restored server state; a
-                        // rotation can't do it, the server writes both in one transaction). Connecting
-                        // would pull records we can't decrypt and push records no other device can, with
-                        // nothing on screen to say so — issue #133.
-                        KeyAdoption.Undecryptable -> {
-                            attempt.report(SyncStatus.Failed(SyncFailureReason.AccountKeyNotAdopted))
-                            return
-                        }
-                    }
-                    s
+            val linker = SyncAccountLinker(crypto, vault, ::rememberReactivation, ::keyAdopted) { checkOperation(generation) }
+            val result = linker.establish(syncClient, SyncAccountLinker.Request(
+                ServerLink(serverUrl, accountId), masterPassword, SyncAccountLinker.Keys(mk, ak, dataKey),
+                DeviceInfo(deviceId, deviceName, platformName), allowPasswordReplace,
+            ))
+            checkOperation(generation)
+            when (result) {
+                SyncAccountLinker.Result.ConfirmPassword -> {
+                    attempt.release()
+                    checkOperation(generation)
+                    publishPendingReplace(serverUrl, accountId, masterPassword, keepConnected, linking)
                 }
-            } else if (!allowPasswordReplace) {
-                // Typed password isn't this vault's. Never register — creating an account under a non-vault
-                // password permanently splits the local unlock password from the account password (issue
-                // #28's root cause). The only valid intent is joining an EXISTING account under its own
-                // password, which re-keys this vault to that password. Log in to verify it's a real account
-                // password (don't prompt on a wrong one), then pause for the user to confirm the change.
-                val s = try {
-                    syncClient.login(accountId, ak, device)
-                } catch (e: SyncException) {
-                    // The server hides "no such account" behind a wrong-password shape — both surface as
-                    // Unauthorized (the UI hint tells the user to use their vault password).
-                    if (e.kind == SyncException.Kind.UNAUTHORIZED || e.kind == SyncException.Kind.NOT_FOUND) {
-                        attempt.report(SyncStatus.Failed(SyncFailureReason.Unauthorized))
-                        return
-                    }
-                    throw e
+                is SyncAccountLinker.Result.Ready -> {
+                    val sealed = sealRefreshToken(result.session, keepConnected)
+                    val reconcile = ServerLink(serverUrl, accountId) in reconcileDebts
+                    checkOperation(generation)
+                    activateSession(syncClient, result.session,
+                        SyncConfig(serverUrl, accountId, deviceId, keepConnected, sealed),
+                        resetCursor = result.adoptedKey || reconcile, clearLocalRecords = reconcile, linking = linking,
+                        onPublished = attempt::handedOver, checkCurrent = { checkOperation(generation) })
                 }
-                // Verified only — this client is released below, before the pause reaches the status,
-                // and the confirmed re-run opens its own. Stash the connect params + password and ask
-                // the UI to confirm (finally still wipes mk/authKey/dataKey/password).
-                //
-                // The verify above is a full SRP login: it reactivates a revoked device server-side and
-                // consumes the one-shot signal, so the confirmed re-run's login reports an ordinary live
-                // device and only what is recorded here reaches it. The debt is recorded whether or not
-                // this device is linked — it belongs to the link, not to the config, and declining the
-                // password is an answer about the password, not about the revocation ([cancelPasswordReplace]).
-                if (s.reactivated) rememberReactivation(link)
-                // The verify is all this client was for, and the pause is a status like any other:
-                // release before publishing it, not in the finally behind it (issue #365).
-                attempt.release()
-                if (!publishPendingReplace(serverUrl, accountId, masterPassword, keepConnected, linking)) {
-                    // The vault locked while this connect was on the network (the lock has no idea one is
-                    // in flight, and a sync connect does not defer the idle timer). Fall back to the saved
-                    // state rather than asking a question nobody can see — the reactivation debt above is
-                    // already recorded, and the user reconnects after unlocking.
-                    attempt.report(
-                        configStore.load()?.let { SyncStatus.Configured(it.serverUrl, it.accountId) }
-                            ?: SyncStatus.Disabled,
-                    )
-                }
-                return
-            } else {
-                // Confirmed ([confirmPasswordReplace]): log into the existing account and adopt its key,
-                // re-keying this vault to the account password (the intended, consented password change).
-                val s = syncClient.login(accountId, ak, device)
-                // Normally the reactivation was reported to the paused connect's verify login and cleared
-                // server-side there, so it reaches this second login only as a debt in memory. This session
-                // is read too — a device revoked again while the confirmation was on screen.
-                reactivated = s.reactivated || link in reconcileDebts
-                if (reactivated) rememberReactivation(link)
-                when (adoptAccountDataKey(syncClient, s, mk, masterPassword.copyOf())) {
-                    KeyAdoption.Adopted -> adoptedKey = true
-                    // The account key already IS ours (registered here, then the vault password was changed
-                    // locally): adoptDataKey keeps the meta in that case, so the unlock password would stay
-                    // the local one and diverge from the account — re-wrap it explicitly instead.
-                    KeyAdoption.AlreadyOurs -> if (!vault.rewrapUnder(masterPassword.copyOf())) {
-                        attempt.report(SyncStatus.Failed(SyncFailureReason.VaultRekeyFailed))
-                        return
-                    }
-                    // The replace the user confirmed did NOT happen (the account wrap didn't open). Connecting
-                    // now would claim a password change that isn't there, on records we can't decrypt.
-                    KeyAdoption.Undecryptable -> {
-                        attempt.report(SyncStatus.Failed(SyncFailureReason.AccountKeyNotAdopted))
-                        return
-                    }
-                }
-                s
             }
-
-            // keep-connected: seal the refresh token under the current vault dataKey (adopting the
-            // account key above may have changed it) — otherwise restoreSession can't open it.
-            val sealed = if (keepConnected) {
-                vault.exportDataKey()?.let { dk -> try { tokens.seal(dk, newSession.refreshToken) } finally { dk.zeroize() } }
-            } else null
-            // Full re-pull (reset cursor to 0) only when the dataKey changed, i.e. login adopted a
-            // different account key (adoptedKey). After a vault reset/recreate the local vault is empty
-            // and/or under a new key while the saved cursor ([SyncStateStore]) is from the last session
-            // — without the reset, `pull since tip` would skip server records (pulled==0 ⇒ no onSynced).
-            // Recreate always yields a new random dataKey, so adoptedKey catches it. A normal reconnect
-            // with the same key (adoptedKey=false) is incremental: otherwise every connect would force a
-            // full re-pull of all history — extra load and a rebroadcast amplifier for old tombstones.
-            // The cursor is now persistent ([FileSyncStateStore]), so a process restart also continues
-            // incrementally; the reset path is doubly guarded — cursor reset in [disconnect]
-            // (onVaultReset) and adoptedKey.
-            // A reactivated (formerly revoked) device forces a full re-pull like an adopted key, and first
-            // discards its pre-revocation records so a stale live copy can't re-push a server-purged record.
-            // The server reports `reactivated` only once (it clears revocation on this verify), so a debt
-            // recorded earlier counts the same: raised by [rememberReactivation] the moment a login reported
-            // it — this launch or any before it — or left standing by a reconcile that was interrupted
-            // before its first sync succeeded. Matched on the whole link, like the write: a debt owed for
-            // this account on another server says nothing about this one, and paying it here would rebuild
-            // a vault nobody purged records from.
-            val mustReconcile = reactivated || link in reconcileDebts
-            attempt.handedOver()
-            activateSession(
-                syncClient,
-                newSession,
-                SyncConfig(serverUrl, accountId, deviceId, keepConnected, sealed),
-                resetCursor = adoptedKey || mustReconcile,
-                clearLocalRecords = mustReconcile,
-                linking = linking,
-            )
         } catch (e: CancellationException) {
-            throw e // don't swallow cancellation — it would break structured concurrency
+            throw e
+        } catch (e: SyncAccountLinker.Refused) {
+            attempt.report(e.status)
         } catch (e: SyncException) {
             attempt.report(syncFailure(e))
         } catch (e: Exception) {
-            // Unexpected (e.g. vault.unlockWithDataKey threw I/O while adopting the key) — otherwise the
-            // exception would go silently to the SupervisorJob and the status stuck on Busy forever.
             attempt.report(SyncStatus.Failed(SyncFailureReason.ConnectFailed, e.message))
         } finally {
-            // Wipe all derived key material and the password (zero-knowledge): masterKey/authKey are
-            // subkeys, dataKey a copy from exportDataKey (the live key stays with the vault). Idempotent.
             masterPassword.fill(' ')
             masterKey?.zeroize()
             authKey?.fill(0)
             dataKey.zeroize()
-            // The backstop: a path that neither reported nor handed over (a throw between the two,
-            // a cancellation) still gives the engine back. Every path that publishes a status has
-            // released through it already, and from the hand-off on the client belongs to the live
-            // session and is closed by `disconnect`.
             attempt.release()
         }
+    }
+
+    private fun keyAdopted() {
+        catalogRefresh.invalidateAll()
+        if (runCatching { onDataKeyAdopted() }.getOrDefault(false)) _biometricResetNeeded.value = true
+    }
+
+    private fun sealRefreshToken(session: SyncSession, keepConnected: Boolean): String? {
+        if (!keepConnected) return null
+        val key = vault.exportDataKey() ?: return null
+        return try { tokens.seal(key, session.refreshToken) } finally { key.zeroize() }
     }
 
     /**
@@ -837,7 +701,9 @@ class SyncCoordinator(
          * [doChangeAccountPassword] never take the guard and pass `null`). Released below, as soon as the
          * operation's own result is on screen.
          */
-        linking: Int? = null,
+        linking: Long? = null,
+        onPublished: () -> Unit = {},
+        checkCurrent: () -> Unit = {},
     ) {
         // Publish and reconcile in ONE [syncMutex] section. Publishing is what makes a session syncable,
         // and the reconcile below is what makes it safe to sync: split into two sections, the mutex is
@@ -857,6 +723,7 @@ class SyncCoordinator(
         var superseded: SyncClient? = null
         try {
             syncMutex.withLock {
+                checkCurrent()
                 superseded = client?.takeIf { it !== syncClient }
                 // The arming answers for the link it was rebuilt for. This activation publishes another
                 // one, so drop a permission that names anything else BEFORE the session goes live —
@@ -871,7 +738,9 @@ class SyncCoordinator(
                 sessionEpoch += 1
                 watchJob?.cancel() // cancel only — the join stays in startWatch, under opMutex
                 pushJob?.cancel()
+                pausedSession = null
                 liveRef = LiveSession(syncClient, newSession, sessionEpoch, link)
+                onPublished()
                 // A retry loop armed for the previous session must not carry its escalated backoff into
                 // this one — the fresh session's first network failure re-arms from the minimum.
                 retryJob?.cancel()
@@ -894,6 +763,7 @@ class SyncCoordinator(
                     armedFor = armedFor?.takeIf { it in reconcileDebts }
                 }
             }
+            checkCurrent()
             health.setTarget(config.serverUrl)
             // The operation is decided here: the session is live, the link is saved, the reconcile has
             // run. Everything left — this first cycle, the subscriptions, the superseded client's socket
@@ -911,7 +781,9 @@ class SyncCoordinator(
             // The debt recorded above is retired by the sync cycle itself ([retireDischargedDebt]) — not
             // here, because a first cycle that fails leaves it to a later retry to finish the reconcile.
             runSync()
+            checkCurrent()
             startWatch()
+            checkCurrent()
             startLocalPush()
         } finally {
             // Reconnecting over a live session (switching accounts, a confirmed password replace) leaves
@@ -1075,44 +947,10 @@ class SyncCoordinator(
         armedFor = link // only now, and named — see [retireDischargedDebt]
     }
 
-    /**
-     * Adopt the account dataKey on the incoming device: fetch the wrap, unwrap it with the master key,
-     * and persistently adopt the key into the local vault ([Vault.adoptDataKey] — re-wrap under
-     * [password] + rewrite the file) so records from other devices decrypt across restarts, without
-     * re-login. If the wrap doesn't unwrap (different password) — keep the local key. adoptDataKey
-     * wipes [password] and consumes [accountDataKey]. Returns `true` if the key was adopted (changed) —
-     * the caller forces a full re-pull on that.
-     *
-     * Whether this changes the vault UNLOCK password is decided by the caller ([doConnect]) via
-     * `matchesVault`, not here: re-wrapping under a [password] equal to the current one keeps the unlock
-     * password; a different one (only reached after the user confirmed, issue #28) changes it.
-     */
-    private suspend fun adoptAccountDataKey(syncClient: SyncClient, s: SyncSession, masterKey: MasterKey, password: CharArray): KeyAdoption {
-        val wrapped = syncClient.fetchWrappedDataKey(s)
-        val accountDataKey = crypto.unwrapDataKey(masterKey, wrapped)
-        if (accountDataKey == null) {
-            password.fill(' ')
-            return KeyAdoption.Undecryptable
-        }
-        // Key changed → biometrics is wrapped under the old key and would yield the wrong dataKey on
-        // fingerprint unlock: ask the platform to reset it (runCatching — a biometrics failure must not
-        // fail the connection). If biometrics was enabled, raise the flag so the UI prompts to
-        // re-enroll under the new key.
-        val adopted = vault.adoptDataKey(accountDataKey, password)
-        if (adopted) {
-            catalogRefresh.invalidateAll()
-            if (runCatching { onDataKeyAdopted() }.getOrDefault(false)) _biometricResetNeeded.value = true
-        }
-        return if (adopted) KeyAdoption.Adopted else KeyAdoption.AlreadyOurs
-    }
-
     /** Clear the re-enroll prompt (the user re-enrolled or dismissed it). */
     fun acknowledgeBiometricReset() {
         _biometricResetNeeded.value = false
     }
-
-    /** Outcome of [adoptAccountDataKey]: the account key replaced ours, already was ours, or didn't open. */
-    private enum class KeyAdoption { Adopted, AlreadyOurs, Undecryptable }
 
     /**
      * Confirm replacing this device's vault unlock password with the sync password (status
@@ -1121,20 +959,12 @@ class SyncCoordinator(
      * its finally. No-op if nothing is pending (stale tap / already resolved).
      */
     fun confirmPasswordReplace() {
-        val pending = pendingReplace ?: return
-        pendingReplace = null
-        val linking = beginLinking() // the re-run is the same user action as the connect it resumes
-        _status.value = SyncStatus.Busy
-        scope.launch {
-            try {
-                opMutex.withLock {
-                    doConnect(pending.serverUrl, pending.accountId, pending.password, pending.keepConnected, allowPasswordReplace = true, linking = linking)
-                }
-            } finally {
-                // see [connect]: the re-run cancelled while queued never reaches [doConnect]'s wipe, and
-                // the stash it was handed is by then the only reference left to that password.
-                pending.password.fill(' ') // idempotent with [doConnect]'s own wipe on the normal path
-                endLinking(linking)
+        synchronized(linkingLock) {
+            val pending = pendingReplace ?: return
+            pendingReplace = null
+            launchLinking(pending.password) { owned, generation ->
+                doConnect(pending.serverUrl, pending.accountId, owned, pending.keepConnected,
+                    allowPasswordReplace = true, linking = generation)
             }
         }
     }
@@ -1149,7 +979,7 @@ class SyncCoordinator(
      * that account a rebuild whenever it does connect. Declining is an answer about the password, not about
      * the revocation.
      */
-    fun cancelPasswordReplace() = synchronized(pendingLock) {
+    fun cancelPasswordReplace(): Unit = synchronized(pendingLock) {
         if (pendingReplace == null) return
         clearPendingReplace()
         _status.value = configStore.load()?.let { SyncStatus.Configured(it.serverUrl, it.accountId) } ?: SyncStatus.Disabled
@@ -1283,8 +1113,7 @@ class SyncCoordinator(
             val sealed = if (cfg.keepConnected) {
                 vault.exportDataKey()?.let { dk -> try { tokens.seal(dk, newSession.refreshToken) } finally { dk.zeroize() } }
             } else null
-            attempt.handedOver() // activateSession closes any superseded client
-            activateSession(syncClient, newSession, cfg.copy(sealedRefreshToken = sealed), resetCursor = false)
+            activateSession(syncClient, newSession, cfg.copy(sealedRefreshToken = sealed), resetCursor = false, onPublished = attempt::handedOver)
             return AccountPasswordChange.Success
         } catch (e: CancellationException) {
             throw e // don't swallow cancellation — it would break structured concurrency
@@ -1364,130 +1193,49 @@ class SyncCoordinator(
      * ([activateSession]).
      */
     fun claimPairing(payload: String, localPassword: CharArray, keepConnected: Boolean = false) {
-        // Guard against a double launch — as in [connect] (a double submit would leak a Ktor client).
-        if (linkingInFlight) {
-            localPassword.fill(' ')
-            return
-        }
-        val linking = beginLinking()
-        // Busy synchronously (like connect): the onboarding form disables "Skip"/double-submit on Busy.
-        _status.value = SyncStatus.Busy
-        // Copy and wipe the original before launch (TOCTOU): the coroutine doesn't start immediately, and
-        // the caller could wipe the array before vault.create/unlock reads it. The copy is owned by doClaimPairing.
-        val owned = localPassword.copyOf()
-        localPassword.fill(' ')
-        // A fresh linking attempt supersedes any pending vault-password-replace confirmation, exactly as in
-        // [connect]: leaving it stashed keeps a password copy in memory for an answer that can no longer be
-        // given (the dialog is gone), and its pause stands the keep-connected restore down for as long.
-        clearPendingReplace()
-        scope.launch {
-            try {
-                opMutex.withLock { doClaimPairing(payload, owned, keepConnected, linking = linking) }
-            } finally {
-                owned.fill(' ') // see [connect]: the claim cancelled while queued never reaches the wipe
-                endLinking(linking)
-            }
+        launchLinking(localPassword) { owned, generation ->
+            doClaimPairing(payload, owned, keepConnected, linking = generation)
         }
     }
 
     // Under [opMutex] (see claimPairing): session activation must not race with disconnect.
     // [linking]: as in [doConnect] — the operation whose guard [activateSession] releases.
-    private suspend fun doClaimPairing(payload: String, localPassword: CharArray, keepConnected: Boolean, linking: Int? = null) {
-        _status.value = SyncStatus.Busy
+    private suspend fun doClaimPairing(
+        payload: String, localPassword: CharArray, keepConnected: Boolean,
+        linking: Long,
+    ) {
+        val generation = linking
+        checkOperation(generation)
         val parsed = PairingPayload.decode(payload)
         if (parsed == null) {
             localPassword.fill(' ')
             reportLinkingResult(SyncStatus.Failed(SyncFailureReason.PairingCodeMalformed), linking)
             return
         }
-        // Keep the unwrapped account key in an outer var to wipe in finally until adoptDataKey takes
-        // ownership (null the ref after a successful adopt — else we'd wipe the live key).
-        var accountDataKey: DataKey? = null
-        // The client this claim opens, released before every status it publishes ([AttemptClient]).
-        val attempt = AttemptClient(linking)
+        val attempt = AttemptClient(linking) { operationGeneration == generation }
         try {
             val syncClient = attempt.opened(clientFactory(parsed.serverUrl))
-            val deviceId = deviceIdProvider() // a new device for the account — always a fresh id
-            val device = DeviceInfo(deviceId, deviceName, platformName)
-            val result = syncClient.claimPairing(parsed.code, device)
-            // The one value in the answer this device did not already know, and the server chooses it. It
-            // goes into the config, into the account key derivation and into every per-link store key that
-            // is rewritten on each cycle — so it is bounded here, at the boundary, to what the server
-            // itself accepts at registration. Refused rather than truncated: an id is looked up whole.
-            //
-            // Same reason as the unopenable envelope below, and for the same reason: the claim has already
-            // burned the one-time code, so the only way forward is a fresh one. A generic protocol error
-            // would read as "try again", and trying again cannot work.
-            if (result.accountId.isEmpty() || result.accountId.length > MAX_ACCOUNT_ID_CHARS) {
-                attempt.report(SyncStatus.Failed(SyncFailureReason.PairingCodeInvalid))
-                return
-            }
-
-            val decoded = crypto.openTransferredDataKey(parsed.transferKey, result.encryptedDataKey)
-            if (decoded == null) {
-                // transferKey didn't fit the envelope — a corrupt/tampered code. claimPairing already
-                // burned the one-time code on the server; a retry won't help: have the user re-pair.
-                attempt.report(SyncStatus.Failed(SyncFailureReason.PairingCodeInvalid))
-                return
-            }
-            accountDataKey = decoded
-
-            // Bring the local vault to an unlocked state under [localPassword], then adopt the account
-            // key (re-wrap under this password + rewrite the file). Existing local records under the old
-            // key become unreadable — synced ones return via the full re-pull below.
-            if (!vault.exists()) {
-                vault.create(localPassword.copyOf())
-            } else if (!vault.isUnlocked) {
-                when (vault.unlock(localPassword.copyOf())) {
-                    UnlockResult.Success -> {}
-                    UnlockResult.WrongPassword -> {
-                        attempt.report(SyncStatus.Failed(SyncFailureReason.WrongDevicePassword))
-                        return
-                    }
-                    UnlockResult.Corrupted -> {
-                        attempt.report(SyncStatus.Failed(SyncFailureReason.LocalVaultCorrupted))
-                        return
-                    }
-                }
-            }
-            val adopted = vault.adoptDataKey(decoded, localPassword.copyOf())
-            // adoptDataKey takes ownership of the key only when adopted (true). If it rejected the key
-            // (false — matched the current one; practically impossible for a new device) — ownership
-            // stays with us, keep the ref so finally wipes it. Otherwise null it.
-            if (adopted) {
-                accountDataKey = null
-                catalogRefresh.invalidateAll()
-            }
-            if (adopted && runCatching { onDataKeyAdopted() }.getOrDefault(false)) {
-                _biometricResetNeeded.value = true
-            }
-
-            val sealed = if (keepConnected) {
-                vault.exportDataKey()?.let { dk -> try { tokens.seal(dk, result.session.refreshToken) } finally { dk.zeroize() } }
-            } else null
-            // Client ownership passes to the [client] field on the first activation assignment.
-            attempt.handedOver()
-            // New device: no local records — full re-pull of the account's whole history
-            // (resetCursor, like adoptedKey in doConnect).
-            activateSession(
-                syncClient,
-                result.session,
+            val deviceId = deviceIdProvider()
+            val linker = SyncPairingLinker(crypto, vault, ::keyAdopted) { checkOperation(generation) }
+            val result = linker.claim(syncClient, parsed, DeviceInfo(deviceId, deviceName, platformName), localPassword)
+            checkOperation(generation)
+            val sealed = sealRefreshToken(result.session, keepConnected)
+            activateSession(syncClient, result.session,
                 SyncConfig(parsed.serverUrl, result.accountId, deviceId, keepConnected, sealed),
-                resetCursor = true,
-                linking = linking,
-            )
+                resetCursor = true, linking = linking, onPublished = attempt::handedOver,
+                checkCurrent = { checkOperation(generation) })
         } catch (e: CancellationException) {
             throw e
+        } catch (e: SyncAccountLinker.Refused) {
+            attempt.report(e.status)
         } catch (e: SyncException) {
             attempt.report(syncFailure(e))
         } catch (e: Exception) {
-            // No e.message: it can leak crypto/Ktor internals to the UI.
             attempt.report(SyncStatus.Failed(SyncFailureReason.PairingFailed))
         } finally {
             localPassword.fill(' ')
-            accountDataKey?.zeroize() // if adopt wasn't reached (or the key was rejected) — wipe the unwrapped key
             parsed.transferKey.fill(0)
-            attempt.release() // the backstop for a path that neither reported nor handed over
+            attempt.release()
         }
     }
 
@@ -1582,19 +1330,28 @@ class SyncCoordinator(
     }
 
     /** Run one sync cycle (pull/merge/push). No-op if not connected. */
-    fun syncNow() {
-        if (client == null || session == null) return
-        scope.launch {
+    fun syncNow() = requestPull(manual = true)
+
+    private fun requestPull(manual: Boolean) {
+        val epoch = liveRef?.epoch ?: return
+        launchPull {
             syncMutex.withLock {
-                // Busy only under the mutex and after the client check: setting the status before
-                // acquiring the lock let a disconnect slip into that gap and leave runSync's early
-                // return without writing status — an eternal Busy spinner.
-                val c = client ?: return@withLock
-                val s = session ?: return@withLock
-                _status.value = SyncStatus.Busy
-                runSyncLocked(c, s)
+                val live = liveRef?.takeIf { it.epoch == epoch } ?: return@withLock
+                if (manual) _status.value = SyncStatus.Busy
+                runSyncLocked(live.client, live.session)
             }
         }
+    }
+
+    private fun launchPull(block: suspend () -> Unit) {
+        val job = synchronized(linkingLock) {
+            if (lockPaused) return
+            val next = scope.launch(start = CoroutineStart.LAZY) { block() }
+            requestedPulls += next
+            next.invokeOnCompletion { synchronized(linkingLock) { requestedPulls.remove(next) } }
+            next
+        }
+        job.start()
     }
 
     // Under [syncMutex]: parallel calls (watchJob/pushJob/syncNow/connect) are serialized so cursor and
@@ -1608,10 +1365,7 @@ class SyncCoordinator(
 
     // Body of one sync cycle; called only with [syncMutex] already held (runSync/syncNow).
     private suspend fun runSyncLocked(c: SyncClient, s: SyncSession) {
-        // The vault may have locked while this cycle waited for [syncMutex]: the retry loop and the
-        // reachability trigger aren't part of [pauseForLock]'s cancel+join ordering (watch/push are),
-        // so their runSync can win the mutex after the pause parked Configured. Don't run a cycle
-        // that's guaranteed to throw inside the locked vault.
+        // A caller can race lock cancellation while acquiring syncMutex.
         if (lockPaused) {
             parkOnConfigured()
             return
@@ -1637,9 +1391,7 @@ class SyncCoordinator(
             // past the TTL. The refresh token in [session] is still valid: rotate and retry once
             // instead of surfacing Failed(Unauthorized), which the UI renders as "logged out".
             if (e.kind == SyncException.Kind.UNAUTHORIZED) {
-                // The vault locked while this sync was in flight (pauseForLock doesn't track a manual
-                // syncNow, only the subscriptions): don't recover into a state the pause just parked —
-                // the retry would throw inside the locked vault and overwrite Configured with a failure.
+                // A late 401 must not rotate credentials after the vault locks.
                 if (lockPaused) {
                     configStore.load()?.let { _status.value = SyncStatus.Configured(it.serverUrl, it.accountId) }
                     return
@@ -1680,11 +1432,7 @@ class SyncCoordinator(
             // SupervisorJob and the status stuck on Busy (eternal spinner). syncNow/restoreSession call this.
             _status.value = SyncStatus.Failed(SyncFailureReason.SyncFailed, e.message)
         }
-        // The vault locked while this cycle was in flight (pauseForLock joins only watch/push, so an
-        // untracked cycle — retry tick, syncNow, reachability trigger — can still be running when it
-        // parks Configured): whatever this cycle just wrote is stale. Restore Configured instead of
-        // leaving a Failed that nothing behind the lock screen would ever correct. Mirrors the
-        // lockPaused branch of the 401 recovery above, which covers only the UNAUTHORIZED path.
+        // A transport may return despite cancellation. Do not retry behind the lock screen.
         if (lockPaused) {
             parkOnConfigured()
             return
@@ -1748,7 +1496,7 @@ class SyncCoordinator(
 
     /**
      * Retry loop for a sync that failed with [SyncFailureReason.Network]: re-run with exponential
-     * backoff ([SYNC_RETRY_MIN_MS]…[SYNC_RETRY_MAX_MS]) until the status stops being that failure.
+     * backoff (5 to 60 seconds) until the status stops being that failure.
      * Complements the reachability trigger (init): that one fires only on an UNREACHABLE→REACHABLE
      * transition of the health ping, which never comes for a blip the ping didn't see (transient DNS
      * failure, one dropped connection). Self-terminating — every tick rechecks the pause flag, the
@@ -1760,19 +1508,16 @@ class SyncCoordinator(
      * its current backoff rather than resetting to the minimum — it's the same server, and the
      * reachability trigger reacts to a real recovery instantly regardless of where the backoff is.
      * Session turnover does reset it: activateSession/stopSubscriptions cancel the loop, so a fresh
-     * session's first failure re-arms at [SYNC_RETRY_MIN_MS].
+     * session's first failure re-arms at the minimum delay.
      */
     private fun scheduleNetworkRetry() {
         if (retryJob?.isActive == true) return
+        val epoch = sessionEpoch
         retryJob = scope.launch {
-            var backoff = SYNC_RETRY_MIN_MS
-            while (true) {
-                delay(backoff)
-                backoff = (backoff * 2).coerceAtMost(SYNC_RETRY_MAX_MS)
-                if (lockPaused || session == null || client == null) return@launch
-                if ((_status.value as? SyncStatus.Failed)?.reason != SyncFailureReason.Network) return@launch
-                runSync()
-            }
+            recovery.retry(shouldRetry = {
+                sessionEpoch == epoch && !lockPaused && session != null && client != null &&
+                    (_status.value as? SyncStatus.Failed)?.reason == SyncFailureReason.Network
+            }, runSync = { runSync() })
         }
     }
 
@@ -2174,6 +1919,8 @@ class SyncCoordinator(
 
     /** Disable sync on this device: forget the session and the saved link. */
     fun disconnect() {
+        invalidateOperations()
+        clearPendingReplace()
         // Under [opMutex]: teardown must not race with activation (connect/claim/restore) — otherwise a
         // disconnect slipping between the network register and publishing client would leave a live Ktor
         // client and a running watch "after disconnect". withLock waits for activation to finish, then
@@ -2183,17 +1930,7 @@ class SyncCoordinator(
                 // First cancel both live subscriptions and wait for them to stop, so a finishing runSync
                 // can't write Online after the Disabled set below (status stuck on Online, client==null).
                 stopSubscriptions()
-                // close() and nulling client/session under syncMutex: manual syncNow() launches runSync()
-                // and isn't tracked/cancelled anywhere, so without the lock disconnect could close the Ktor
-                // client during its own in-flight request. withLock waits for the current runSync; the next
-                // one after nulling sees client==null and returns early.
-                syncMutex.withLock {
-                    // runCatching: a close() failure (I/O at teardown) must not leave the link/cursor in
-                    // place — otherwise disconnect would silently fail and the status stick.
-                    runCatching { client?.close() }
-                    liveRef = null
-                    sessionEpoch += 1 // anything still holding the previous generation stands down
-                }
+                retireClient(forUnlock = false)
                 // Forget the sync cursor too: the next connect (to this or another account in the same
                 // process) must do a full re-pull, not continue from the last session's tip. runCatching: a
                 // cursor write failure (disk full) must not leave configStore/healthTarget/status in a
@@ -2211,7 +1948,7 @@ class SyncCoordinator(
     /**
      * Suspend live sync for the duration of a vault lock (from `onBeforeLock`, so it covers the manual
      * lock and both automatic ones): stop the WS live-pull and the local-push subscription. Everything
-     * needed to come back — the client, the session, the saved link — is kept, so [resumeAfterUnlock]
+     * needed to come back — the session and the saved link — is kept, so [resumeAfterUnlock]
      * doesn't ask for a password. This is NOT [disconnect]: that one erases the link.
      *
      * Without it both subscriptions keep running against a vault that can no longer decrypt: every WS
@@ -2224,6 +1961,7 @@ class SyncCoordinator(
         // this coroutine to opMutex (a long connect holding the lock across lock+unlock) cancels the
         // pause instead of tearing down the session the resume just kept.
         lockPaused = true
+        invalidateOperations()
         // The lock drops every other decrypted secret ([tearDownForLock]); the password kept for a pending
         // confirmation is the ACCOUNT password, and behind the lock screen nobody can answer the question
         // it belongs to. So the lock declines on the user's behalf — the alternative is that password
@@ -2237,10 +1975,10 @@ class SyncCoordinator(
         // subscriptions after the lock, with nothing left to stop them. Queueing behind it stops them.
         scope.launch {
             opMutex.withLock {
-                if (!lockPaused || session == null) return@withLock
+                if (!lockPaused) return@withLock
                 stopSubscriptions()
-                // The link is intact, only the live half is gone: Configured is exactly that state.
-                configStore.load()?.let { _status.value = SyncStatus.Configured(it.serverUrl, it.accountId) }
+                retireClient(forUnlock = true)
+                parkOnConfigured()
             }
         }
     }
@@ -2259,20 +1997,16 @@ class SyncCoordinator(
         // The reachability indicator may hold a value from before the device slept (on Android the
         // process freezes with the screen off); don't leave it visibly stale for up to a poll period.
         health.pingNow()
-        if (session == null) {
-            restoreSession()
-            return
-        }
-        scope.launch {
+        val generation = operationGeneration
+        launchPull {
             opMutex.withLock {
-                // A disconnect or a fresh connect may have run while we waited for the mutex; a
-                // reconnect has already restarted the subscriptions itself — and it redid the reconcile
-                // on its way, which is why the redo below sits behind this guard and not in front of it.
-                // isActive, not non-null: an activation that aborts cancels the previous subscriptions
-                // in the section that publishes the new session and never reaches the restart, so the
-                // field holds a DEAD job — read as "already subscribed", it would leave this session
-                // with no live-pull and skip the reconcile redo below for good.
-                if (lockPaused || session == null || watchJob?.isActive == true) return@withLock
+                if (lockPaused || generation != operationGeneration || watchJob?.isActive == true) return@withLock
+                if (session == null && pausedSession == null) {
+                    parkOnConfigured()
+                    restoreSession()
+                    return@withLock
+                }
+                if (session == null && !reopenPaused(generation)) return@withLock
                 // Before the cycle, not after: a reconcile still owed would refuse every cycle below.
                 // Lock order holds — syncMutex nests inside the opMutex we're under.
                 syncMutex.withLock { redoOwedReconcileLocked() }
@@ -2281,6 +2015,22 @@ class SyncCoordinator(
                 startLocalPush()
             }
         }
+    }
+
+    private suspend fun reopenPaused(generation: Long): Boolean = syncMutex.withLock {
+        val paused = pausedSession ?: return false
+        if (lockPaused || generation != operationGeneration) return false
+        val reopened = try {
+            clientFactory(paused.link.serverUrl)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _status.value = SyncStatus.Failed(SyncFailureReason.ConnectFailed, e.message)
+            return false
+        }
+        liveRef = LiveSession(reopened, paused.session, ++sessionEpoch, paused.link)
+        pausedSession = null
+        true
     }
 
     /**
@@ -2359,62 +2109,46 @@ class SyncCoordinator(
         val quick = configStore.load() ?: return
         if (!quick.keepConnected || quick.sealedRefreshToken == null || session != null) return
         if (pendingReplace != null) return
-        scope.launch { opMutex.withLock { doRestoreSession() } }
+        val job = synchronized(linkingLock) {
+            if (restoreJob?.isActive == true || linkingInFlight) return
+            if (lockPaused || pausedSession != null) return
+            val generation = operationGeneration
+            scope.launch(start = CoroutineStart.LAZY) {
+                opMutex.withLock { doRestoreSession(generation) }
+            }.also { restoreJob = it }
+        }
+        job.start()
     }
 
     // Under [opMutex] (see restoreSession): activating the restored session must not race with a
     // disconnect or a concurrent connect.
-    private suspend fun doRestoreSession() {
-        // Re-load and re-check under the lock: while this coroutine waited for opMutex, a parallel
-        // connect/claim may have activated a session (nothing to restore), a disconnect may have erased
-        // the link — restoring from the stale pre-check copy would silently re-link a device the user just
-        // disconnected (the refresh token is still valid server-side; disconnect doesn't revoke it) — or a
-        // connect may have paused on the password-replace confirmation, which owns the status from then on.
+    private suspend fun doRestoreSession(generation: Long) {
+        checkOperation(generation)
         val cfg = configStore.load() ?: return
         if (!cfg.keepConnected || cfg.sealedRefreshToken == null || session != null) return
         if (pendingReplace != null) return
         val dataKey = vault.exportDataKey() ?: return
         _status.value = SyncStatus.Busy
-        // As in [doConnect] and [doClaimPairing]: a failing refresh (dead token, 5xx, a server that flaps
-        // its health ping) must not strand a Ktor engine, and the fall back to Configured below must not be
-        // published while this restore still holds one ([AttemptClient]).
-        val attempt = AttemptClient()
+        val attempt = AttemptClient { operationGeneration == generation }
         try {
-            val refreshToken = tokens.open(dataKey, cfg.sealedRefreshToken)
-            if (refreshToken == null) {
-                // Nothing is open yet, so the release is a no-op — reported through the attempt anyway,
-                // so an edit that ever opens the client above this check cannot reinstate #365 in silence.
+            val syncClient = attempt.opened(clientFactory(cfg.serverUrl))
+            val restored = recovery.restore(syncClient, cfg, dataKey) { checkOperation(generation) }
+            if (restored == null) {
                 attempt.report(SyncStatus.Configured(cfg.serverUrl, cfg.accountId))
                 return
             }
-            val syncClient = attempt.opened(clientFactory(cfg.serverUrl))
-            val newSession = syncClient.refresh(SyncSession(cfg.accountId, "", refreshToken))
-            // A reconcile interrupted before it finished must still run on this silent restore — refresh
-            // carries no `reactivated` signal, so a standing debt is the only thing that redoes it before
-            // the first push, whether it was recorded by this launch or an earlier one.
+            checkOperation(generation)
             val reconcile = ServerLink(cfg.serverUrl, cfg.accountId) in reconcileDebts
-            // refresh rotates the token — re-save it sealed under the dataKey (inside activation). Sealed
-            // BEFORE the hand-off below, as in [doChangeAccountPassword]: a throw here with the field
-            // already nulled would leave the client open and unowned, which is the leak this tracks.
-            val sealed = tokens.seal(dataKey, newSession.refreshToken)
-            attempt.handedOver() // activateSession closes any superseded client
-            activateSession(
-                syncClient,
-                newSession,
-                cfg.copy(sealedRefreshToken = sealed),
-                resetCursor = reconcile,
-                clearLocalRecords = reconcile,
-            )
+            activateSession(syncClient, restored.session, restored.config,
+                resetCursor = reconcile, clearLocalRecords = reconcile, onPublished = attempt::handedOver,
+                checkCurrent = { checkOperation(generation) })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Any restore failure (expired token, no connection, other) — fall back to Configured, don't
-            // erase the link (reconnect by password). Catch Exception, not just SyncException: otherwise
-            // something unexpected would stick on Busy (eternal spinner).
             attempt.report(SyncStatus.Configured(cfg.serverUrl, cfg.accountId))
         } finally {
-            dataKey.zeroize() // dataKey copy — wipe it, the live key stays with the vault
-            attempt.release() // the backstop for a path that neither reported nor handed over
+            dataKey.zeroize()
+            attempt.release()
         }
     }
 }
@@ -2452,14 +2186,6 @@ private const val PUSH_DEBOUNCE_MS = 1500L
  */
 private const val WATCH_RETRY_MIN_MS = 1_000L
 private const val WATCH_RETRY_MAX_MS = 60_000L
-
-/**
- * Backoff for retrying a sync that failed with a network error ([SyncCoordinator.scheduleNetworkRetry]):
- * the minimum is small enough that the post-unlock radio race on mobile heals within seconds, the
- * ceiling caps the retry rate during a long outage (the reachability trigger usually recovers first).
- */
-private const val SYNC_RETRY_MIN_MS = 5_000L
-private const val SYNC_RETRY_MAX_MS = 60_000L
 
 /**
  * Cryptographically random 128-bit deviceId as hex. 16 bytes from the libsodium CSPRNG via

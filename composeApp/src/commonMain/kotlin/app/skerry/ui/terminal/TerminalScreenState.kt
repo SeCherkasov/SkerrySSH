@@ -31,8 +31,6 @@ import app.skerry.shared.terminal.TerminalState
 import app.skerry.shared.terminal.TerminalStepMark
 import app.skerry.shared.terminal.bracketedPasteWrap
 import app.skerry.shared.terminal.encodeMouseReport
-import app.skerry.shared.terminal.lineSelectionAt
-import app.skerry.shared.terminal.wordSelectionAt
 import kotlin.concurrent.Volatile
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
@@ -215,8 +213,8 @@ class TerminalScreenState(
         private set
 
     /** Current mouse selection (or `null` if nothing is selected). Render highlights it. */
-    var selection: TerminalSelection? by mutableStateOf(null)
-        private set
+    private val selections = SessionSelection { screen }
+    val selection: TerminalSelection? get() = selections.selection
 
     /**
      * Shell integration marks (OSC 133), oldest first, in [screen]'s row coordinates — one per
@@ -404,7 +402,10 @@ class TerminalScreenState(
 
     // Outbound byte queue to the PTY (input, mouse reports, DSR/DA responses). The single writer
     // in init serializes writes, preserving order across sends from different coroutines.
-    private val outbound = TerminalOutbound()
+    internal var rejectedInput by mutableStateOf(0L)
+        private set
+
+    private val outbound = TerminalOutbound { rejectedInput++ }
     private val inputPublication = TerminalInputPublication(nowMillis)
 
     // Last size sent to the PTY: duplicates are suppressed to avoid spamming resize on relayout.
@@ -634,66 +635,17 @@ class TerminalScreenState(
         snapshotVersion++
     }
 
-    /** Start a selection at [pos] (mouse down): anchor and focus coincide, empty for now. */
-    fun beginSelection(pos: TerminalPos) {
-        selection = TerminalSelection(anchor = pos, focus = pos)
-    }
-
-    /** Extend the selection to [pos] (drag): moves focus, anchor stays put. */
-    fun extendSelection(pos: TerminalPos) {
-        selection = selection?.copy(focus = pos)
-    }
-
-    /**
-     * Select the whole word under [pos] (long-press): the contiguous run of non-space (or space)
-     * cells on the row ([wordSelectionAt]). An empty run does not set a selection.
-     */
-    fun selectWordAt(pos: TerminalPos) {
-        selection = wordSelectionAt(screen, pos).takeIf { !it.isEmpty }
-    }
-
-    /** Select the whole row under [pos] (mouse triple-click, [lineSelectionAt]). */
-    fun selectLineAt(pos: TerminalPos) {
-        selection = lineSelectionAt(screen, pos).takeIf { !it.isEmpty }
-    }
-
-    /**
-     * Move the selection's top-left bound to [pos] (dragging the start marker): the bottom-right
-     * bound stays as anchor, the new position becomes focus. No-op without a selection.
-     */
-    fun moveSelectionStart(pos: TerminalPos) {
-        selection = selection?.let { TerminalSelection(anchor = it.end, focus = pos) }
-    }
-
-    /**
-     * Move the selection's bottom-right bound to [pos] (dragging the end marker): the top-left
-     * bound stays as anchor, the new position becomes focus. No-op without a selection.
-     */
-    fun moveSelectionEnd(pos: TerminalPos) {
-        selection = selection?.let { TerminalSelection(anchor = it.start, focus = pos) }
-    }
-
-    /** Clear the selection (click / new input). */
-    fun clearSelection() {
-        selection = null
-    }
-
-    /** Text of the current selection to copy, or `null` if there is nothing to select. */
-    fun selectedText(): String? = selection
-        ?.takeIf { !it.isEmpty }
-        ?.extract(screen)
-        ?.takeIf { it.isNotEmpty() }
-
-    /** The path of the `file://` hyperlink the selection lies inside, or `null` (see [fileLinkPathOfSelection]). */
-    fun selectedFileLinkPath(): String? = selection?.let { fileLinkPathOfSelection(screen, it) }
-
-    /**
-     * The path the selection stands for: a `file://` link's target first - its text is only what the
-     * server chose to print - then the selected text itself when it reads as a path.
-     */
-    fun selectedPath(): String? = if (selectionIsSafePathCandidate()) {
-        selectedFileLinkPath() ?: filePathFromSelection(selectedText())
-    } else null
+    fun beginSelection(pos: TerminalPos) = selections.beginSelection(pos)
+    fun extendSelection(pos: TerminalPos) = selections.extendSelection(pos)
+    fun selectWordAt(pos: TerminalPos) = selections.selectWordAt(pos)
+    fun selectLineAt(pos: TerminalPos) = selections.selectLineAt(pos)
+    fun moveSelectionStart(pos: TerminalPos) = selections.moveSelectionStart(pos)
+    fun moveSelectionEnd(pos: TerminalPos) = selections.moveSelectionEnd(pos)
+    fun clearSelection() = selections.clearSelection()
+    fun selectedText(): String? = selections.selectedText()
+    internal fun selectedCopyText(): String? = selections.selectedCopyText()
+    fun selectedFileLinkPath(): String? = selections.selectedFileLinkPath()
+    fun selectedPath(): String? = selections.selectedPath()
 
     /**
      * Best-effort text of the last command and its output — for "explain this output" when nothing is
@@ -717,26 +669,11 @@ class TerminalScreenState(
 
     /** Selects a command's output — the gutter marker's click. Copy then works as with any selection. */
     fun selectCommandOutput(mark: ShellCommandMark) {
-        selection = commandOutputSelection(mark)?.takeIf { !it.isEmpty }
+        selections.selectRange(commandOutputSelection(mark))
     }
 
-    /**
-     * In-app PRIMARY buffer: text of the last mouse selection. Used for middle-click paste where
-     * the system PRIMARY selection is unavailable (Wayland: AWT `getSystemSelection()`==null) —
-     * paste then falls back to this instead of CLIPBOARD.
-     */
-    var primarySelection: String? = null
-        private set
-
-    /**
-     * Capture the current selection as PRIMARY (called when a mouse selection completes). Returns
-     * the saved text, or `null` if there is nothing to select (buffer is then left untouched).
-     */
-    fun capturePrimarySelection(): String? {
-        val text = selectedCopyText() ?: return null
-        primarySelection = text
-        return text
-    }
+    val primarySelection: String? get() = selections.primarySelection
+    fun capturePrimarySelection(): String? = selections.capturePrimarySelection()
 
     // --- Autocomplete ---
     // The engine tracks the line the user is typing and suggests a completion from this session's
@@ -822,14 +759,7 @@ class TerminalScreenState(
         // Only a keypress made on this pane can take it: input mirrored from a synchronized pane
         // was aimed at that pane's screen, and the user reading its prompt never saw this one.
         if (sudo != null && sudoOffer) {
-            if (!mirrored && isEnterKey(text) && sendSudoPassword()) {
-                // Carries no bytes: each synchronized pane answers its own prompt with its own
-                // credential, and a pane with no offer standing is left alone. paneSyncTargets has
-                // already narrowed the fan-out to panes at a password prompt, so a bare Enter
-                // forwarded there would submit an empty password and burn one of their attempts.
-                if (mirror) inputMirror?.invoke(text, MirroredInput.SudoAnswer)
-                return
-            }
+            if (!mirrored && isEnterKey(text) && sendSudoPassword(mirror, text)) return
             declineSudoOffer()
         }
         // Server not echoing input (password entry / line-mode signaled by the transport): do not
@@ -841,7 +771,7 @@ class TerminalScreenState(
         if (awaitingSecret) {
             autocomplete.reset()
             refreshSuggestion()
-            outbound.sendInput(text)
+            if (!outbound.sendInput(text)) return
             // A secret is mirrored like anything else typed: entering one sudo password across
             // synchronized panes is the case people turn the toggle on for. Each pane decides on its
             // own screen whether to keep it out of history — this one just did.
@@ -859,8 +789,8 @@ class TerminalScreenState(
         // commits a line of IT — not a command. The engine sees none of it, or a token from an
         // edited config would land in vault-backed history and surface as a ghost suggestion and in
         // the cross-host palette.
+        if (!outbound.sendInput(text)) return
         if (altScreen) {
-            outbound.sendInput(text)
             if (mirror) inputMirror?.invoke(text, MirroredInput.Typed)
             return
         }
@@ -882,7 +812,6 @@ class TerminalScreenState(
                 ?.let { guard.completedLine(typed) }
                 ?.also { autocomplete.commandHistory.record(it, sessionOnly = true) }
         refreshSuggestion(lineChanged = true)
-        outbound.sendInput(text)
         // Mirrored from here, not from typeInput: input held by the production guard must reach the
         // other panes only once it is confirmed (this runs again on confirm), never on the hold.
         if (mirror) inputMirror?.invoke(text, MirroredInput.Typed)
@@ -1034,14 +963,16 @@ class TerminalScreenState(
      * host, and the pane beside it may be another one. What a pane mirrors is the answer, so each
      * one answers its own prompt with its own credential ([MirroredInput.SudoAnswer]).
      */
-    private fun sendSudoPassword(): Boolean {
+    private fun sendSudoPassword(mirror: Boolean = false, enter: String = ""): Boolean {
         val secret = sudo?.take(nowMillis()) ?: return false
         // The same reset the secret path in [typeInput] makes: with the echo off nothing will
         // redraw, and a ghost left over from the line the prompt interrupted would sit at the
         // cursor of a password prompt.
         autocomplete.reset()
         refreshSuggestion()
-        outbound.sendInput(secret + "\r")
+        // Consume Enter even if the queue refused the secret. Never submit an empty password
+        // or trigger other panes' saved credentials for an answer this host did not receive.
+        if (outbound.sendInput(secret + "\r") && mirror) inputMirror?.invoke(enter, MirroredInput.SudoAnswer)
         return true
     }
 
@@ -1095,9 +1026,8 @@ class TerminalScreenState(
      */
     fun acceptSuggestion(): Boolean {
         if (altScreen) return false
-        val tail = autocomplete.acceptSuggestion() ?: return false
+        autocomplete.acceptSuggestion { outbound.send(it, userInput = true) } ?: return false
         refreshSuggestion(lineChanged = true)
-        outbound.send(tail, userInput = true)
         return true
     }
 
@@ -1207,6 +1137,7 @@ class TerminalScreenState(
      * (mouse/DSR/focus reports) must never yank the viewport.
      */
     fun sendUserInput(text: String) {
+        if (!outbound.sendInput(text)) return
         inputVersion++
         // A snippet, a keybar sequence or an AI-confirmed line answering the prompt is the user
         // entering their own secret, exactly as typing one is.
@@ -1234,7 +1165,6 @@ class TerminalScreenState(
             // completion of text the shell does not have, and Tab would send its tail.
             refreshSuggestion(lineChanged = true)
         }
-        outbound.sendInput(text)
     }
 
     /**
@@ -1309,6 +1239,10 @@ class TerminalScreenState(
     /** Paste clipboard text: wraps it in markers when bracketed paste is enabled (DEC 2004). */
     fun paste(text: String, mirror: Boolean = true) {
         if (text.isEmpty()) return
+        if (text.length > INPUT_BACKLOG_BYTES) {
+            rejectedInput++
+            return
+        }
         declineSudoOffer()
         // A paste carrying a newline runs the moment it lands — on a production session it goes
         // through the same confirmation as a typed command ([TerminalCommandGuard.holdPaste]).
@@ -1322,6 +1256,7 @@ class TerminalScreenState(
 
     private fun deliverPaste(text: String, mirror: Boolean = true) {
         inputVersion++
+        if (!outbound.sendInput(bracketedPasteWrap(text, bracketedPaste))) return
         // A paste is tracked like typing: without this the Enter after a no-newline paste has
         // nothing to classify (the tracked line is empty and the host's echo may not have arrived
         // yet), and the guard would miss a pasted command. The engine also records the lines a
@@ -1331,7 +1266,6 @@ class TerminalScreenState(
             autocomplete.onUserInput(text.encodeToByteArray())
             refreshSuggestion(lineChanged = true) // the paste moved the line; the screen has not seen it yet
         }
-        outbound.sendInput(bracketedPasteWrap(text, bracketedPaste))
         // Mirrored as a paste, not as typing: each pane wraps it for its own bracketed-paste mode,
         // which the target may have set differently from this one.
         if (mirror) inputMirror?.invoke(text, MirroredInput.Pasted)
@@ -1449,7 +1383,7 @@ class TerminalScreenState(
         // many coroutines call send/sendBytes. All sends go through [outbound].
         scope.launch {
             outbound.drainTo(onUserInputWrite = inputPublication::onUserInputWrite) { session.send(it) }
-        }
+        }.invokeOnCompletion { outbound.stop() }
     }
 }
 

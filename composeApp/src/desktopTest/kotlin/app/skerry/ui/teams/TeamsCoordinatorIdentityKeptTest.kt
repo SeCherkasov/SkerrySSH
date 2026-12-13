@@ -37,11 +37,12 @@ class TeamsCoordinatorIdentityKeptTest {
         vault.adoptDataKey(crypto.newDataKey(), "master".toCharArray())
         val before = vault.records().single { it.type == RecordType.TEAM_IDENTITY }
         val teamDir = Files.createTempDirectory("skerry-identity-kept-vaults").toString().toPath()
+        val client = TeamsCoordinatorSpaceResetCursorTest.RecordingClient({ emptyList() }, { emptyList() }, bobKeys = null)
         val coord = TeamsCoordinator(
             live = {
                 TeamLink(
                     SyncSession("alice@example.com", "access", "refresh"),
-                    TeamsCoordinatorSpaceResetCursorTest.RecordingClient({ emptyList() }, { emptyList() }, bobKeys = null),
+                    client,
                     "test-link",
                 )
             },

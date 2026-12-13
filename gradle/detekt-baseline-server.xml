@@ -2,7 +2,6 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>ComplexCondition:AuthRoutes.kt$decoded == null || deviceId == null || accountId == null || services.devices.isRevoked(accountId, deviceId)</ID>
     <ID>CyclomaticComplexMethod:AdminCliParser.kt$fun parseCli(args: List&lt;String&gt;, env: Map&lt;String, String&gt; = System.getenv()): ParsedCli</ID>
     <ID>CyclomaticComplexMethod:AdminCliRunner.kt$private suspend fun execute( command: AdminCommand, options: CliOptions, token: String?, out: Appendable, err: Appendable, now: Long, clientFactory: (CliOptions) -&gt; HttpClient, ): Int</ID>
     <ID>CyclomaticComplexMethod:AdminRoutes.kt$fun Route.adminRoutes(services: Services)</ID>

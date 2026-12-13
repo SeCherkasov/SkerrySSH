@@ -6,32 +6,6 @@ import app.skerry.shared.terminal.TerminalSelection
 import app.skerry.shared.terminal.lineSelectionAt
 import app.skerry.shared.terminal.wrapsToNextRow
 
-/** Clipboard and PRIMARY must contain only content that was visible in the terminal. */
-internal fun TerminalScreenState.selectedCopyText(): String? = selection
-    ?.takeIf { !it.isEmpty }
-    ?.extract(screen, maskHidden = true)
-    ?.takeIf { it.isNotEmpty() }
-
-/** Bound work on the UI thread and reject concealed cells before interpreting a selected path. */
-internal fun TerminalScreenState.selectionIsSafePathCandidate(): Boolean {
-    val selected = selection?.takeIf { !it.isEmpty } ?: return false
-    var cells = 0
-    var textUnits = 0
-    for (rowIndex in selected.start.row.coerceAtLeast(0)..selected.end.row.coerceAtMost(screen.lastIndex)) {
-        val row = screen.getOrNull(rowIndex) ?: continue
-        val from = (if (rowIndex == selected.start.row) selected.start.col else 0).coerceIn(0, row.size)
-        val to = (if (rowIndex == selected.end.row) selected.end.col else row.size).coerceIn(from, row.size)
-        cells += to - from
-        if (cells > MAX_PATH_LENGTH * 2) return false
-        for (col in from until to) {
-            if (row[col].style.hidden) return false
-            textUnits += row[col].text.length
-            if (textUnits > MAX_PATH_LENGTH * 2) return false
-        }
-    }
-    return true
-}
-
 /** Select the nearest visible word at the terminal cursor, without requiring a pointer. */
 internal fun TerminalScreenState.selectCursorWord(): Boolean {
     val row = cursorRow.coerceIn(0, screen.lastIndex.coerceAtLeast(0))

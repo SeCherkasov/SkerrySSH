@@ -136,8 +136,9 @@ class MainActivity : FragmentActivity() {
         tunnelScope = null
         // Drop the process-scoped hook only if it is still ours: on a recreation the new Activity's
         // onCreate has already replaced it, and clearing here would disarm the live one.
-        if (KeepAliveRuntime.onFirstSession === firstSessionHook) KeepAliveRuntime.onFirstSession = null
-        firstSessionHook = null
+        KeepAliveRuntime.detach(firstSessionHook)
+        activitySync?.close()
+        activitySync = null
         // Same identity rule for the dependency slice: swap ours for a teams-less copy, so the
         // coordinator's lifecycleScope closures don't pin this destroyed Activity. Transport/vault
         // hold only application-scoped state; sessions opened before the next launch simply skip
@@ -172,7 +173,8 @@ class MainActivity : FragmentActivity() {
 
     // This Activity's instance of the process-scoped first-session hook, kept to recognise it in
     // onDestroy (see there).
-    private var firstSessionHook: (() -> Unit)? = null
+    private val firstSessionHook = { requestNotificationPermissionIfNeeded() }
+    private var activitySync: SyncCoordinator? = null
 
     // The dependency slice this Activity published to KeepAliveRuntime, to recognise it in
     // onDestroy: the TeamsCoordinator's closures capture lifecycleScope (this Activity), and a
@@ -205,13 +207,7 @@ class MainActivity : FragmentActivity() {
         // started before a recreation and never stop the service. Only the notification-permission
         // hook is per-Activity (requested lazily on the FIRST session open, marshalled to the main
         // thread — bridge calls arrive on coroutine workers); cleared in onDestroy.
-        if (KeepAliveRuntime.bridge == null) {
-            KeepAliveRuntime.bridge = AndroidSessionKeepAlive(applicationContext) {
-                KeepAliveRuntime.onFirstSession?.invoke()
-            }
-        }
-        firstSessionHook = { runOnUiThread { requestNotificationPermissionIfNeeded() } }
-        KeepAliveRuntime.onFirstSession = firstSessionHook
+        KeepAliveRuntime.attach(application, firstSessionHook)
 
         // Context for keyguard checks: auto-lock on background should trigger only when the device is
         // actually locked, not when a system picker is open (see deviceMandatesAutoLock).
@@ -727,6 +723,7 @@ class MainActivity : FragmentActivity() {
             },
             onRecordsRejected = { count -> securityLog.record(SecurityEventType.SyncRecordsRejected, count.toString()) },
         )
+        activitySync = sync
         // Teams (zero-knowledge record sharing between accounts): coordinator on top of the same sync
         // session, per-team vaults in filesDir/teams (dataKey = teamKey from the account vault's TEAM
         // record), team-sync cursors in their own file.

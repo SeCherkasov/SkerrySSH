@@ -19,9 +19,7 @@ import app.skerry.shared.ssh.SshAuth
 import app.skerry.shared.ssh.SshConnection
 import app.skerry.shared.ssh.SshHostKeyRejectedException
 import app.skerry.shared.ssh.SshTarget
-import app.skerry.shared.ssh.ShellChannel
 import app.skerry.shared.ssh.SshTransport
-import app.skerry.shared.terminal.ShellTerminalSession
 import app.skerry.shared.terminal.TerminalSession
 import app.skerry.shared.terminal.TerminalHistoryStore
 import app.skerry.shared.terminal.TerminalState
@@ -40,7 +38,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
@@ -278,14 +275,11 @@ class ConnectionController(
     // command doesn't repeat on reconnect.
     private var pendingOnConnected: ((TerminalScreenState) -> Unit)? = null
     private var reconnectJob: Job? = null
-    private var connection: SshConnection? = null
-    private var shellChannel: ShellChannel? = null
-    private var sessionScope: CoroutineScope? = null
-    private var portForwards: PortForwardController? = null
-    private var sftpClient: SftpClient? = null
-    private var transferCoordinator: TransferCoordinator? = null
+    private var lifetime: ConnectionLifetime? = null
+    private val setup = ConnectionSessionSetup(scope, history, terminalPrefs)
     private val sftpMutex = Mutex()
-    private var metrics: HostMetricsController? = null
+    private val connection: SshConnection? get() = lifetime?.connection
+    private val attached: TerminalSession? get() = lifetime?.attached
 
     /**
      * Bumped whenever the session's pollers are torn down, so a screen holding one can tell that
@@ -294,12 +288,6 @@ class ConnectionController(
      */
     var metricsEpoch: Int by mutableStateOf(0)
         private set
-    private var throughput: ThroughputController? = null
-    private var ping: PingController? = null
-    // A session shown but not owned (see [attachSession]); released with the pane, since the pane
-    // holding it is the only thing keeping the relay socket open.
-    private var attached: TerminalSession? = null
-
     /**
      * Connect to [target]/[auth]. [onConnected] (if given) is called EXACTLY ONCE on the first
      * transition to [ConnectionUiState.Connected] with the ready terminal — the hook for "run a
@@ -362,40 +350,6 @@ class ConnectionController(
     }
 
     /**
-     * The terminal for a session just opened on [channel]: the emulator's settings snapshotted at
-     * connect time (they apply to the new session; an open one keeps its own), this host's command
-     * history under [historyKey] with the hook that persists it, and the sudo offer built from the
-     * credential the connection is actually using (see [sudoOfferFor]).
-     */
-    private fun newTerminal(
-        target: SshTarget,
-        auth: SshAuth,
-        channel: ShellChannel,
-        sScope: CoroutineScope,
-        historyKey: String,
-    ): TerminalScreenState {
-        val prefs = terminalPrefs()
-        return TerminalScreenState(
-            ShellTerminalSession(channel, sScope),
-            sScope,
-            backgroundWhenUnobserved = true,
-            initialHistory = history?.load(historyKey).orEmpty(),
-            scrollback = prefs.effectiveScrollback,
-            cursorShape = prefs.cursorStyle.shape,
-            cursorBlink = prefs.cursorStyle.blink,
-            clipboardWriteEnabled = prefs.clipboardWriteEnabled,
-            sudo = sudoOfferFor(target, auth, prefs.sudoPasswordEnabled),
-            onHistoryChanged = history?.let { store ->
-                // Moves the write off the UI thread onto the controller's scope (Default): commands
-                // are infrequent and the write is small. The label rides along so the command
-                // palette can name the host a command came from.
-                val label = "${target.username}@${target.host}"
-                { snapshot -> scope.launch { store.save(historyKey, snapshot, label) } }
-            },
-        )
-    }
-
-    /**
      * Establishes a live session to [target]/[auth]: opens the connection and shell, assembles the
      * terminal, transitions to [ConnectionUiState.Connected], and subscribes the drop observer. On
      * any error, closes the half-open connection and rethrows (the caller decides: show [Error] or
@@ -406,99 +360,70 @@ class ConnectionController(
      * only the stamp can still stop a handshake a [disconnect] has overtaken.
      */
     private suspend fun establishSession(target: SshTarget, auth: SshAuth, generation: Int) {
-        var conn: SshConnection? = null
+        val resources = ConnectionLifetime(scope)
+        var adopted = false
         try {
             val opened = transport.connect(target, auth)
-            conn = opened
+            resources.connection = opened
             coroutineContext.ensureActive()
             val channel = opened.openShell()
+            resources.channel = channel
             coroutineContext.ensureActive()
             val sScope = newSessionScope()
-            // Command history for autocomplete: load for this host and attach a snapshot-persist
-            // hook on every committed command (runs on the controller's IO scope, not the UI thread).
-            val historyKey = terminalHistoryKey(
-                target.connectionType.name, target.username, target.host, target.port,
-            )
-            val terminal = newTerminal(target, auth, channel, sScope, historyKey)
-            val session = OpenedSession(target, opened, channel, sScope, historyKey, terminal)
+            resources.sessionScope = sScope
+            val key = terminalHistoryKey(target.connectionType.name, target.username, target.host, target.port)
+            val terminal = setup.newTerminal(target, auth, channel, sScope, key)
             var onConnected: ((TerminalScreenState) -> Unit)? = null
-            val published = synchronized(lock) {
-                if (generation != sessionGeneration) {
-                    false // the pane was closed under us
-                } else {
-                    publishSession(session)
-                    // One-shot action for the first connect (Run on host): taken and cleared BEFORE a
-                    // possible drop, so a reconnect through this same establishSession doesn't repeat
-                    // it. Run below, outside the lock — it is caller code and reaches the terminal.
+            synchronized(lock) {
+                if (generation == sessionGeneration) {
+                    lifetime = resources
+                    adopted = true
+                    publishSession(target, resources, key, terminal)
                     onConnected = pendingOnConnected
                     pendingOnConnected = null
-                    true
                 }
             }
-            if (!published) {
-                // Nothing of this session reached the controller, so dropping it is just releasing
-                // what this attempt opened.
-                sScope.cancel()
-                closeConnectionQuietly(conn)
-                return
-            }
+            if (!adopted) return
             onConnected?.invoke(terminal)
             watchForSessionLoss(terminal, sScope, generation)
         } catch (e: Exception) {
-            // A throw after the session was published (e.g. from the onConnected action) must not
-            // leave a half-established session — keep-alive loop, session scope, open socket —
-            // behind an Error state: reuse the disconnect teardown, under the lock that owns those
-            // fields. Before the publication, and for a session a [disconnect] has already retired,
-            // only this attempt's own connection needs closing.
-            val ours = synchronized(lock) {
-                val published = generation == sessionGeneration && connection != null
-                if (published) releaseSessionResources()
-                published
+            synchronized(lock) {
+                if (lifetime === resources) releaseSessionResources()
             }
-            if (!ours) conn?.let(::closeConnectionQuietly)
             throw e
+        } finally {
+            // Before adoption only this attempt can release it. After adoption teardown belongs
+            // to the controller, including a callback which closes/replaces its own session.
+            if (!adopted) resources.release()
         }
     }
-
-    /**
-     * Everything one handshake produced, before the controller adopted any of it. Grouped so the
-     * publication is one assignment and the abandoned attempt is one release ([establishSession]).
-     */
-    private class OpenedSession(
-        val target: SshTarget,
-        val conn: SshConnection,
-        val channel: ShellChannel,
-        val scope: CoroutineScope,
-        val historyKey: String,
-        val terminal: TerminalScreenState,
-    )
 
     /**
      * Writes this session into the controller's fields and moves the pane to
      * [ConnectionUiState.Connected]. Caller holds [lock] and has checked the generation: every
      * field here is one [releaseSessionResources] clears, so the two must never interleave.
      */
-    private fun publishSession(session: OpenedSession) {
-        val target = session.target
-        val conn = session.conn
-        val channel = session.channel
-        val terminal = session.terminal
-        connection = conn
+    private fun publishSession(
+        target: SshTarget,
+        resources: ConnectionLifetime,
+        key: String,
+        terminal: TerminalScreenState,
+    ) {
+        val conn = checkNotNull(resources.connection)
+        val channel = checkNotNull(resources.channel)
         // IMPORTANT: the channel must be set BEFORE uiState = Connected — the status bar's
-        // reaction to that transition calls openThroughput(), which requires a live shellChannel
+        // reaction to that transition calls openThroughput(), which requires a live shell channel
         // (otherwise it throws).
-        shellChannel = channel
         cipher = conn.cipher
         serverVersion = conn.serverVersion
-        sessionScope = session.scope
-        historyKey = session.historyKey
+        historyKey = key
         // Keep-alive per the profile's cadence (0 = off, SSH-only): pings run from the moment
         // the session exists — not lazily from the status bar — so an idle session behind a NAT
-        // stays alive even with no UI polling it. Created BEFORE Connected (like shellChannel)
+        // stays alive even with no UI polling it. Created BEFORE Connected (like the shell channel)
         // so the status bar's openPing() sees it on the transition. Doubles as the RTT source.
         // Container sessions ride an SSH connection, so they keep the profile's cadence too.
         if (target.connectionType.carriedBySsh && target.keepAliveSeconds > 0) {
-            ping = PingController(
+            resources.ping = PingController(
                 measure = { conn.measureRoundTrip() },
                 scope = scope,
                 pollIntervalMillis = target.keepAliveSeconds * 1_000L,
@@ -508,7 +433,7 @@ class ConnectionController(
                     // EOF -> auto-reconnect) now, not after minutes of frozen terminal
                     // waiting out the TCP timeout. NonCancellable like the other teardown
                     // launches: the close must not be lost if the scope dies at that moment.
-                    scope.launch(NonCancellable) { runCatching { channel.close() } }
+                    resources.cleanup { runCatching { channel.close() } }
                 },
             ).also { it.start() }
         }
@@ -517,7 +442,7 @@ class ConnectionController(
             // and must not be declared dead (it survives outages/roaming by design), so:
             // fixed poll cadence, no onDead. measureRoundTrip() only reads the smoothed RTT
             // mosh already measured — the poll itself sends nothing.
-            ping = PingController(
+            resources.ping = PingController(
                 measure = { conn.measureRoundTrip() },
                 scope = scope,
                 pollIntervalMillis = MOSH_RTT_POLL_MILLIS,
@@ -544,28 +469,35 @@ class ConnectionController(
         if (uiState !is ConnectionUiState.Form) return // cheap bail; the binding check is below
         val prefs = terminalPrefs()
         val sScope = newSessionScope()
-        val terminal = TerminalScreenState(
-            external,
-            sScope,
-            backgroundWhenUnobserved = true,
-            scrollback = prefs.effectiveScrollback,
-            cursorShape = prefs.cursorStyle.shape,
-            cursorBlink = prefs.cursorStyle.blink,
-            clipboardWriteEnabled = prefs.clipboardWriteEnabled,
-            answersQueries = false,
-        )
+        val resources = ConnectionLifetime(scope)
+        resources.sessionScope = sScope
+        val terminal = try {
+            TerminalScreenState(
+                external,
+                sScope,
+                backgroundWhenUnobserved = true,
+                scrollback = prefs.effectiveScrollback,
+                cursorShape = prefs.cursorStyle.shape,
+                cursorBlink = prefs.cursorStyle.blink,
+                clipboardWriteEnabled = prefs.clipboardWriteEnabled,
+                answersQueries = false,
+            )
+        } catch (e: Exception) {
+            resources.release()
+            throw e
+        }
         val generation = synchronized(lock) {
             if (uiState !is ConnectionUiState.Form) {
                 // A connect or a loss got the form first: release what this attach opened, and
                 // nothing else — a refused attach leaves the caller's session to the caller
                 // (same contract as the cheap bail above), it does not close it on their behalf.
-                sScope.cancel()
+                resources.release()
                 return
             }
             supportsSftp = false
             isWatched = true
-            sessionScope = sScope
-            attached = external
+            resources.attached = external
+            lifetime = resources
             uiState = ConnectionUiState.Connected(terminal)
             sessionGeneration
         }
@@ -578,8 +510,21 @@ class ConnectionController(
      * The SSH connection itself stays with the controller and is closed by [disconnect].
      * @throws IllegalStateException the session isn't connected (no live connection)
      */
-    suspend fun openSftp(): SftpClient =
-        (connection ?: error("No active connection for SFTP")).openSftp()
+    suspend fun openSftp(): SftpClient {
+        val resources = synchronized(lock) { activeLifetime() }
+        val client = checkNotNull(resources.connection).openSftp()
+        try {
+            coroutineContext.ensureActive()
+            synchronized(lock) { check(lifetime === resources) { "Session ended during SFTP setup" } }
+            return client
+        } catch (e: Exception) {
+            resources.closeSftp(client)
+            throw e
+        }
+    }
+
+    private fun activeLifetime(): ConnectionLifetime =
+        lifetime?.takeIf { it.connection != null } ?: error("No active connection")
 
     /**
      * This session's port-forward controller — one per connection, created lazily and cached, so
@@ -590,17 +535,17 @@ class ConnectionController(
      * [disconnect] when the session closes.
      * @throws IllegalStateException the session isn't connected (no live connection)
      */
-    fun openPortForwards(): PortForwardController =
-        portForwards ?: PortForwardController(
-            connection ?: error("No active connection for port forwarding"),
-            scope,
-        ).also { portForwards = it }
+    fun openPortForwards(): PortForwardController = synchronized(lock) {
+        val resources = activeLifetime()
+        resources.portForwards ?: PortForwardController(resources.forwardingConnection(), scope)
+            .also { resources.portForwards = it }
+    }
 
     /**
      * This session's dual-pane SFTP coordinator (local filesystem + remote host) — one per
      * connection, created lazily and cached (like [openPortForwards]), so it survives view
      * switches (pane path/selection isn't reset). Pane and transfer operations run on the
-     * session's internal [scope]; the channel itself ([sftpClient]) is closed by [disconnect].
+     * session's internal [scope]; the channel itself ([ConnectionLifetime.sftp]) is closed by [disconnect].
      * The first call opens the channel and starts loading both panes' initial directories
      * ([FilePaneController.start]). [localBrowser] is the platform browser for the local
      * filesystem (supplied by the UI layer so the controller stays free of platform expect
@@ -612,22 +557,34 @@ class ConnectionController(
      */
     suspend fun openTransferCoordinator(localBrowser: FileContentBrowser, hostLabel: String): TransferCoordinator =
         sftpMutex.withLock {
-            transferCoordinator ?: run {
-                val client = (connection ?: error("No active connection for SFTP")).openSftp()
-                sftpClient = client
-                val remoteBrowser = SftpFileBrowser(client, hostLabel)
-                TransferCoordinator(
-                    sftp = client,
-                    local = FilePaneController(localBrowser, scope),
-                    localBrowser = localBrowser,
-                    remote = FilePaneController(remoteBrowser, scope),
-                    remoteBrowser = remoteBrowser,
-                    scope = scope,
-                ).also {
-                    it.local.start()
-                    it.remote.start()
-                    transferCoordinator = it
+            val resources = synchronized(lock) {
+                val current = activeLifetime()
+                current.transfers?.let { return@withLock it }
+                current
+            }
+            val client = checkNotNull(resources.connection).openSftp()
+            try {
+                coroutineContext.ensureActive()
+                synchronized(lock) {
+                    check(lifetime === resources) { "Session ended during SFTP setup" }
+                    val remote = SftpFileBrowser(client, hostLabel)
+                    val coordinator = TransferCoordinator(
+                        sftp = client,
+                        local = FilePaneController(localBrowser, scope),
+                        localBrowser = localBrowser,
+                        remote = FilePaneController(remote, scope),
+                        remoteBrowser = remote,
+                        scope = scope,
+                    )
+                    coordinator.local.start()
+                    coordinator.remote.start()
+                    resources.sftp = client
+                    resources.transfers = coordinator
+                    coordinator
                 }
+            } catch (e: Exception) {
+                resources.closeSftp(client)
+                throw e
             }
         }
 
@@ -636,7 +593,7 @@ class ConnectionController(
      * the SFTP channel was never opened. Cheap enough for the vault's idle auto-lock to poll (see
      * [VaultGate]'s `workInFlight`).
      */
-    val writeInFlight: Boolean get() = transferCoordinator?.writeInFlight == true
+    val writeInFlight: Boolean get() = synchronized(lock) { lifetime?.transfers?.writeInFlight == true }
 
     /**
      * This session's live host-metrics controller — one per connection, created lazily and cached
@@ -647,13 +604,14 @@ class ConnectionController(
      * like any other, but there is no connection of ours to run `exec` on.
      * @throws IllegalStateException the session isn't connected (no live connection)
      */
-    fun openMetrics(): HostMetricsController? {
-        if (attached != null) return null
+    fun openMetrics(): HostMetricsController? = synchronized(lock) {
+        if (attached != null) return@synchronized null
         val conn = connection ?: error("No active connection for metrics")
-        return metrics ?: HostMetricsController(
+        val resources = activeLifetime()
+        resources.metrics ?: HostMetricsController(
             exec = { cmd -> conn.exec(cmd) },
             scope = scope,
-        ).also { it.start(); metrics = it }
+        ).also { it.start(); resources.metrics = it }
     }
 
     /**
@@ -666,14 +624,15 @@ class ConnectionController(
      * relayed, not ours to count, and that pane's status bar shows no rates.
      * @throws IllegalStateException the session isn't connected (no live channel)
      */
-    fun openThroughput(): ThroughputController? {
-        if (attached != null) return null
-        val channel = shellChannel ?: error("No active channel for throughput measurement")
-        return throughput ?: ThroughputController(
+    fun openThroughput(): ThroughputController? = synchronized(lock) {
+        if (attached != null) return@synchronized null
+        val resources = activeLifetime()
+        val channel = resources.channel ?: error("No active channel for throughput measurement")
+        resources.throughput ?: ThroughputController(
             sampleUp = { channel.bytesUp },
             sampleDown = { channel.bytesDown },
             scope = scope,
-        ).also { it.start(); throughput = it }
+        ).also { it.start(); resources.throughput = it }
     }
 
     /**
@@ -683,7 +642,7 @@ class ConnectionController(
      * open* accessors it never creates anything: the loop's lifecycle belongs to the session
      * (keep-alive must run without any UI polling). Stopped by [disconnect].
      */
-    fun openPing(): PingController? = ping
+    fun openPing(): PingController? = synchronized(lock) { lifetime?.ping }
 
     /** Close the session (if any) and return to the form. Cancels any active connect and auto-reconnect. */
     fun disconnect() {
@@ -886,59 +845,14 @@ class ConnectionController(
      */
     private fun releaseSessionResources() {
         metricsEpoch++
-        val conn = connection
-        val watched = attached
-        attached = null
+        val resources = lifetime
+        lifetime = null
         isWatched = false
-        portForwards?.stop()
-        portForwards?.closeAll()
-        portForwards = null
-        val sftp = sftpClient
-        sftpClient = null
-        val coordinator = transferCoordinator
-        transferCoordinator = null
-        metrics?.stop()
-        metrics = null
-        throughput?.stop()
-        throughput = null
-        ping?.stop()
-        ping = null
-        sessionScope?.cancel()
-        sessionScope = null
-        connection = null
-        shellChannel = null
         cipher = null
         serverVersion = null
-        if (sftp != null) closeSftpQuietly(sftp, coordinator)
-        if (conn != null) closeConnectionQuietly(conn)
-        // NonCancellable like the other teardown launches: the relay socket must be released even
-        // if the scope dies at this moment, or the share would keep a phantom viewer forever.
-        if (watched != null) scope.launch(NonCancellable) { runCatching { watched.close() } }
+        resources?.release()
     }
 
-    /** Closes the connection without letting scope cancellation break teardown, and swallows errors. */
-    private fun closeConnectionQuietly(conn: SshConnection) {
-        scope.launch(NonCancellable) { runCatching { conn.disconnect() } }
-    }
-
-    /**
-     * Closes the SFTP channel in the background under [NonCancellable] (the SSH connection closes
-     * separately after). A file being saved in the built-in editor is written on the same scope and
-     * outlives the editor UI, so the channel is closed only once that write is done
-     * ([TransferCoordinator.awaitEditorWrites]) — otherwise closing the tab right after Save would
-     * leave the remote file truncated (the write is an in-place truncate).
-     *
-     * Transfers still waiting for the channel are released first: their turn will never come, and
-     * each of them may hold a handle the platform gave the user's picker — a document created at a
-     * chosen location, a cached copy of a picked file (issue #317).
-     */
-    private fun closeSftpQuietly(client: SftpClient, coordinator: TransferCoordinator?) {
-        coordinator?.releaseQueued()
-        scope.launch(NonCancellable) {
-            runCatching { coordinator?.awaitEditorWrites() }
-            runCatching { client.close() }
-        }
-    }
 }
 
 /** SSH libraries may wrap local hardware errors; never derive a reason from remote message text. */

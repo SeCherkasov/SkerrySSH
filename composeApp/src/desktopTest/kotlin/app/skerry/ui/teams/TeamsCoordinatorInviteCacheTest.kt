@@ -27,6 +27,7 @@ import okio.FileSystem
 import okio.Path.Companion.toPath
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -54,7 +55,11 @@ class TeamsCoordinatorInviteCacheTest {
         override suspend fun fetchPublicKey(session: SyncSession, accountId: String): AccountKeys? =
             if (accountId == inviterId) inviterKeys else null
         override suspend fun publishKey(session: SyncSession, publicKey: ByteArray, signPublicKey: ByteArray) = Unit
-        override suspend fun members(session: SyncSession, teamId: String): List<TeamMember> = emptyList()
+        var memberRequests = 0
+        override suspend fun members(session: SyncSession, teamId: String): List<TeamMember> {
+            memberRequests++
+            return emptyList()
+        }
         override suspend fun pullTeam(session: SyncSession, ref: TeamScopeRef, since: Long): RecordPage =
             RecordPage(emptyList(), since)
         override suspend fun pushTeam(session: SyncSession, ref: TeamScopeRef, records: List<RemoteRecord>): RecordPage =
@@ -121,6 +126,12 @@ class TeamsCoordinatorInviteCacheTest {
             newId = { "unused" },
         )
 
+        // Both platforms mount the member list alongside the invitation. The server
+        // rejects member requests until acceptance, obscuring the fingerprint with a role error.
+        coord.refresh()
+        assertEquals(TeamMemberStatus.INVITED, coord.teams.value.single().status)
+        coord.members(teamId)
+        assertEquals(0, client.memberRequests)
         assertIs<InviteVerdict.Verified>(coord.acceptPreview(teamId)) // banner shown: the verified invite is now cached
         client.teams = emptyList() // invite revoked / team deleted server-side
         coord.refresh()

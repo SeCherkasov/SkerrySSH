@@ -223,14 +223,16 @@ class AutocompleteEngine(
      * Accepts the suggestion: returns the bytes to send to the session to complete the command
      * (the tail), and updates the internal line. `null` if there's nothing to accept.
      */
-    fun acceptSuggestion(): ByteArray? {
+    fun acceptSuggestion(admit: (ByteArray) -> Boolean = { true }): ByteArray? {
         // One read for the tail and for what it is appended to: taking the line again would append a
         // tail computed for a different one.
         val prefix = line
         val tail = tailOf(prefix) ?: return null
+        val bytes = tail.encodeToByteArray()
+        if (!admit(bytes)) return null
         line = prefix + tail
         cycleIndex = 0
-        return tail.encodeToByteArray()
+        return bytes
     }
 
     /**

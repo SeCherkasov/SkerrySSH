@@ -203,8 +203,7 @@ class SyncCoordinatorNetworkRecoveryTest {
             sut.connect(serverUrl, account, password.toCharArray())
             sut.status.awaitStatus("the status to come Online") { it is SyncStatus.Online }
 
-            // A sync is in flight (parked inside the engine) when the vault locks: pauseForLock joins
-            // only watch/push, so it parks Configured while this cycle is still running.
+            // Lock with a manual cycle in progress. Cancellation must leave the saved link configured.
             engineBlocked.set(true)
             sut.syncNow()
             withTimeout(5_000) { sut.status.first { it == SyncStatus.Busy } }
@@ -212,9 +211,7 @@ class SyncCoordinatorNetworkRecoveryTest {
             sut.pauseForLock()
             withTimeout(5_000) { sut.status.first { it is SyncStatus.Configured } }
 
-            // The in-flight cycle now fails inside the locked vault. Its failure must not overwrite
-            // the Configured the pause just parked — that would show "Sync error" behind a lock screen
-            // with nothing left to correct it until the next unlock.
+            // Even if the engine gate opens later, no failure should surface behind the lock screen.
             engineGate.complete(Unit)
             delay(500)
             assertTrue(
