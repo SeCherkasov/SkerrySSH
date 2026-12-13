@@ -323,7 +323,7 @@ private fun WatchedSessionButton(
 ) {
     var open by remember(viewer) { mutableStateOf(false) }
     val granted by viewer.controlGranted.collectAsState()
-    var asked by remember(viewer) { mutableStateOf(false) }
+    val asked by viewer.controlRequestPending.collectAsState()
     val scope = rememberCoroutineScope()
     OnToolbarRequest(request) { open = true }
     Box {
@@ -358,7 +358,6 @@ private fun WatchedSessionButton(
                         GhostButton(
                             stringResource(if (asked) Res.string.share_control_asked else Res.string.share_control_request),
                             onClick = {
-                                asked = true
                                 scope.launch { runCatching { viewer.requestControl() } }
                             },
                             icon = "front_hand",

@@ -63,11 +63,16 @@ class SessionShareHostTest {
         channel = channel,
         output = output,
         toShell = toShell,
-        geometry = geometry,
-        allowInput = allowInput,
-        onViewers = onViewers,
-        onTyping = onTyping,
-        onControlRequest = onControlRequest,
+        callbacks = SessionShareHost.Callbacks(
+            geometry = geometry,
+            allowInput = allowInput,
+            onViewers = onViewers,
+            onTyping = onTyping,
+            onControlRequest = {
+                onControlRequest(it)
+                false
+            },
+        ),
     )
 
     /** Next frame the host put on the wire, decoded; `null` once the socket is closed. */

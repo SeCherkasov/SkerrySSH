@@ -248,48 +248,55 @@ class SessionShareController(
             channel = channel,
             output = source.output,
             toShell = source.toShell,
-            geometry = source.geometry,
-            allowInput = {
-                synchronized(stateLock) { mine == generation && (state as? ShareUiState.Live)?.inputAllowed == true }
-            },
-            onViewers = { accounts ->
-                updateOurs(mine) {
-                    val asked = it.controlRequestBy
-                    // A question from someone who has stopped watching is not a question
-                    // any more: granting it would let whoever is watching now type, and
-                    // the name over the Grant button would be of a colleague who left.
-                    val gone = asked != null && asked !in accounts
-                    if (gone) controlGate.withdrawn()
-                    it.copy(
-                        viewers = accounts.size,
-                        viewerAccounts = accounts,
-                        controlRequestPending = it.controlRequestPending && !gone,
-                        controlRequestBy = if (gone) null else asked,
-                    )
-                }
-            },
-            onTyping = { account ->
-                updateOurs(mine) {
-                    typingSince = nowMillis()
-                    it.copy(typingBy = account)
-                }
-            },
-            // A request is never granted on its own: the host answers it, exactly like
-            // the toggle. Until then the viewer stays read-only. What reaches the panel
-            // is bounded by [controlGate] — one question at a time, and an answer the
-            // host has already given is not asked again straight away (#343).
-            onControlRequest = { account ->
-                updateOurs(mine) {
-                    // Read and decided in one step, off the same snapshot the copy is
-                    // built from: this runs on the socket coroutine while the host's own
-                    // toggle runs on the UI thread, and a verdict taken from an earlier
-                    // read would put a "wants control" row over a session the viewer was
-                    // let into in the meantime. Nothing to decide either when the session
-                    // is locked read-only — no answer the host could give would change it.
-                    if (it.inputAllowed || it.inputLocked || !controlGate.admits(account)) it
-                    else it.copy(controlRequestPending = true, controlRequestBy = account)
-                }
-            },
+            callbacks = SessionShareHost.Callbacks(
+                geometry = source.geometry,
+                allowInput = {
+                    synchronized(stateLock) { mine == generation && (state as? ShareUiState.Live)?.inputAllowed == true }
+                },
+                onViewers = { accounts ->
+                    updateOurs(mine) {
+                        val asked = it.controlRequestBy
+                        // A question from someone who has stopped watching is not a question
+                        // any more: granting it would let whoever is watching now type, and
+                        // the name over the Grant button would be of a colleague who left.
+                        val gone = asked != null && asked !in accounts
+                        if (gone) controlGate.withdrawn()
+                        it.copy(
+                            viewers = accounts.size,
+                            viewerAccounts = accounts,
+                            controlRequestPending = it.controlRequestPending && !gone,
+                            controlRequestBy = if (gone) null else asked,
+                        )
+                    }
+                },
+                onTyping = { account ->
+                    updateOurs(mine) {
+                        typingSince = nowMillis()
+                        it.copy(typingBy = account)
+                    }
+                },
+                // A request is never granted on its own: the host answers it, exactly like
+                // the toggle. Until then the viewer stays read-only. What reaches the panel
+                // is bounded by [controlGate] — one question at a time, and an answer the
+                // host has already given is not asked again straight away (#343).
+                onControlRequest = { account ->
+                    var admitted = false
+                    updateOurs(mine) {
+                        // Read and decided in one step, off the same snapshot the copy is
+                        // built from: this runs on the socket coroutine while the host's own
+                        // toggle runs on the UI thread, and a verdict taken from an earlier
+                        // read would put a "wants control" row over a session the viewer was
+                        // let into in the meantime. Nothing to decide either when the session
+                        // is locked read-only — no answer the host could give would change it.
+                        if (it.inputAllowed || it.inputLocked || !controlGate.admits(account)) it
+                        else {
+                            admitted = true
+                            it.copy(controlRequestPending = true, controlRequestBy = account)
+                        }
+                    }
+                    admitted
+                },
+            ),
         )
     }
 
@@ -330,6 +337,8 @@ class SessionShareController(
         } else {
             controlGate.answered(granted = false)
             updateLive { it.copy(controlRequestPending = false, controlRequestBy = null) }
+            val host = live ?: return
+            scope.launch { runCatching { host.announceControl(false) } }
         }
     }
 

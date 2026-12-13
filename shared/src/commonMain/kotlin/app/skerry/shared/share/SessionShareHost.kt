@@ -16,19 +16,19 @@ import kotlinx.coroutines.sync.withLock
  *
  * Everything a viewer sends is untrusted twice over — the relay could have fabricated it, and a
  * viewer is a colleague, not the owner of the machine. So keystrokes are applied only while
- * [allowInput] says so (the host's own toggle, read per frame so revoking input takes effect on the
+ * [Callbacks.allowInput] says so (the host's own toggle, read per frame so revoking input takes effect on the
  * very next keystroke), and only from frames that authenticate as guest-to-host under the team key
  * ([SessionShareCodec]); anything else is dropped and the session continues.
  *
- * The screen geometry ([geometry]) is announced whenever a viewer joins and whenever the host's own
+ * The screen geometry ([Callbacks.geometry]) is announced whenever a viewer joins and whenever the host's own
  * terminal is resized ([announceGeometry]) — a viewer renders the host's grid, not their own window.
  *
- * The names beside "is typing" and "wants control" ([onTyping], [onControlRequest]) come from the
+ * The names beside "is typing" and "wants control" ([Callbacks.onTyping], [Callbacks.onControlRequest]) come from the
  * relay ([ShareEvent.Data.from]), which reads them off the JWT each viewer socket authenticated
  * with. Nothing a viewer writes is used: a [ShareFrame.Hello] is sealed under the TEAM key, which
  * every member holds, so a member could name themselves anybody at all and ask the host for control
  * in their name — and granting it enables input for every viewer, not just the asker (#312). A frame
- * the relay does not name asks for control without naming anybody ([onControlRequest] is called with
+ * the relay does not name asks for control without naming anybody ([Callbacks.onControlRequest] is called with
  * null): granting is not scoped to the asker, so a nameless prompt gives away nothing a named one
  * would not, and refusing to raise it at all would leave the button dead against a relay older than
  * this — silently, since asking is the viewer's only route to being allowed to type.
@@ -39,15 +39,18 @@ class SessionShareHost(
     private val channel: ShareChannel,
     private val output: Flow<ByteArray>,
     private val toShell: suspend (ByteArray) -> Unit,
-    private val geometry: () -> ShareFrame.Resize,
-    private val allowInput: () -> Boolean,
-    /** Called with who is watching, whenever that changes (empty list = nobody). */
-    private val onViewers: (List<String>) -> Unit,
-    /** A viewer typed into this session; the account it named itself with, for the "typing" hint. */
-    private val onTyping: (String) -> Unit = {},
-    /** A viewer asked to be allowed to type; the host answers with [announceControl]. */
-    private val onControlRequest: (String?) -> Unit = {},
+    private val callbacks: Callbacks,
 ) {
+    /** Terminal state and viewer events supplied by the owner of this share. */
+    class Callbacks(
+        val geometry: () -> ShareFrame.Resize,
+        val allowInput: () -> Boolean,
+        val onViewers: (List<String>) -> Unit,
+        val onTyping: (String) -> Unit = {},
+        /** True only when the host has a new request to answer. */
+        val onControlRequest: (String?) -> Boolean = { false },
+    )
+
     // Serializes writes to the socket: the output pump, geometry announcements and the closing End
     // frame all reach it from different coroutines, and a half-interleaved frame is not a frame.
     private val writeLock = Mutex()
@@ -107,7 +110,7 @@ class SessionShareHost(
     suspend fun announceControl(granted: Boolean) = send(ShareFrame.ControlState(granted))
 
     /** Re-announces the host's grid — call when the host's own terminal was resized. */
-    suspend fun announceGeometry() = send(geometry())
+    suspend fun announceGeometry() = send(callbacks.geometry())
 
     private suspend fun readFromViewers() {
         while (true) {
@@ -115,30 +118,29 @@ class SessionShareHost(
                 is ShareEvent.Viewers -> {
                     val count = event.count
                     forgetDepartedViewers(event.accounts)
-                    onViewers(event.accounts)
+                    callbacks.onViewers(event.accounts)
                     // A viewer that just joined has an empty screen and no idea how wide the host's
                     // is; the catch-up buffer alone would render at the viewer's own size.
                     if (count > lastViewers) announceGeometry()
                     lastViewers = count
                 }
-                is ShareEvent.Data -> {
-                    val frame = codec.open(teamKey, event.frame, ShareDirection.GUEST_TO_HOST) ?: continue
-                    // Only keystrokes travel this way; a viewer sending anything else is either an
-                    // older client or the relay making things up. Either way: not our shell's input.
-                    when (frame) {
-                        is ShareFrame.Input -> if (allowInput() && isFresh(frame, event.from)) {
-                            toShell(frame.bytes)
-                            event.from?.let(onTyping)
-                        }
-                        is ShareFrame.ControlRequest -> onControlRequest(event.from)
-                        // Hello was how a viewer used to name itself; the relay names it now and the
-                        // frame is ignored. Still sent, so a viewer on this version is named by a
-                        // host on an older one. Output/Resize/End travel the other way; a viewer
-                        // sending one is either an older client or the relay making things up.
-                        else -> Unit
-                    }
-                }
+                is ShareEvent.Data -> receiveFrame(event)
             }
+        }
+    }
+
+    private suspend fun receiveFrame(event: ShareEvent.Data) {
+        val frame = codec.open(teamKey, event.frame, ShareDirection.GUEST_TO_HOST) ?: return
+        when (frame) {
+            is ShareFrame.Input -> if (callbacks.allowInput() && isFresh(frame, event.from)) {
+                toShell(frame.bytes)
+                event.from?.let(callbacks.onTyping)
+            }
+            is ShareFrame.ControlRequest -> if (callbacks.onControlRequest(event.from)) {
+                send(ShareFrame.ControlRequestAccepted(frame.sender))
+            }
+            // Only the relay names viewers. Ignore Hello and all host-to-viewer frames.
+            else -> Unit
         }
     }
 

@@ -1,5 +1,10 @@
 package app.skerry.shared.share
 
+import kotlin.time.Duration.Companion.seconds
+
+/** An unanswered request expires on both sides so a viewer can ask again. */
+val CONTROL_REQUEST_LIFETIME = 60.seconds
+
 /**
  * Who sent a frame. The relay is untrusted and echoes whatever it is given, so the direction is
  * authenticated as part of the AAD ([shareAad]): a guest cannot take a host's output frame and have
@@ -40,8 +45,14 @@ sealed interface ShareFrame {
      */
     class Hello(val sender: Long, val accountId: String) : ShareFrame
 
-    /** A viewer asking the host to let it type ("request remote control"). */
+    /**
+     * A viewer asking to type. [sender] is the request token echoed by [ControlRequestAccepted];
+     * older viewers used their socket ID here. The relay account still determines who is asking.
+     */
     class ControlRequest(val sender: Long) : ShareFrame
+
+    /** Admission of one request. Old viewers ignore this optional frame; it never grants input. */
+    data class ControlRequestAccepted(val requestId: Long) : ShareFrame
 
     /** The host's answer to every viewer: whether typing is currently allowed. */
     data class ControlState(val granted: Boolean) : ShareFrame
@@ -81,6 +92,7 @@ private const val TYPE_END: Byte = 4
 private const val TYPE_HELLO: Byte = 5
 private const val TYPE_CONTROL_REQUEST: Byte = 6
 private const val TYPE_CONTROL_STATE: Byte = 7
+private const val TYPE_CONTROL_REQUEST_ACCEPTED: Byte = 9
 
 /** Account ids are capped like everywhere else; a longer one is a peer making things up. */
 private const val MAX_ACCOUNT_CHARS = app.skerry.shared.sync.MAX_ACCOUNT_ID_CHARS
@@ -118,6 +130,7 @@ internal fun encodeShareFrame(frame: ShareFrame): ByteArray = when (frame) {
     is ShareFrame.Hello ->
         byteArrayOf(TYPE_HELLO) + longBytes(frame.sender) + frame.accountId.take(MAX_ACCOUNT_CHARS).encodeToByteArray()
     is ShareFrame.ControlRequest -> byteArrayOf(TYPE_CONTROL_REQUEST) + longBytes(frame.sender)
+    is ShareFrame.ControlRequestAccepted -> byteArrayOf(TYPE_CONTROL_REQUEST_ACCEPTED) + longBytes(frame.requestId)
     is ShareFrame.ControlState -> byteArrayOf(TYPE_CONTROL_STATE, if (frame.granted) 1 else 0)
 }
 
@@ -153,6 +166,8 @@ internal fun decodeShareFrame(plaintext: ByteArray): ShareFrame? {
             if (name.isBlank() || name.length > MAX_ACCOUNT_CHARS) null
             else ShareFrame.Hello(readLong(body, 0), name)
         }
+        TYPE_CONTROL_REQUEST_ACCEPTED -> if (body.size != 8) null
+            else ShareFrame.ControlRequestAccepted(readLong(body, 0))
         TYPE_CONTROL_REQUEST -> if (body.size != 8) null else ShareFrame.ControlRequest(readLong(body, 0))
         TYPE_CONTROL_STATE -> if (body.size != 1) null else ShareFrame.ControlState(body[0] == 1.toByte())
         else -> null
