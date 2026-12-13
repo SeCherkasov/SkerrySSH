@@ -220,7 +220,10 @@
     <string name="lib_teams_event_unknown">Diğer olay (%1$s)</string>
     <string name="lib_teams_shared_hosts_count">Paylaşılan sunucular · %1$d</string>
     <string name="lib_teams_shared_snippets_count">Paylaşılan kod parçacıkları · %1$d</string>
-    <string name="lib_teams_members_count">%1$d üye</string>
+    <plurals name="lib_teams_members_count">
+        <item quantity="one">%1$d üye</item>
+        <item quantity="other">%1$d üye</item>
+    </plurals>
     <string name="lib_teams_share_host">Sunucuyu paylaş</string>
     <string name="lib_teams_share_snippet">Kod parçacığını paylaş</string>
     <string name="lib_teams_share_host_title">Sunucuyu ekiple paylaş</string>
@@ -274,7 +277,10 @@
     <string name="lib_teams_err_identity_kept">Bu cihaz ekip kimliğini okuyamıyor — değiştirilmedi, saklandı</string>
     <!-- Teams screen -->
     <string name="lib_teams_header_title">Ekip</string>
-    <string name="lib_teams_header_subtitle">%1$s · %2$d üye · paylaşılan kasa</string>
+    <plurals name="lib_teams_header_subtitle">
+        <item quantity="one">%1$s · %2$d üye · paylaşılan kasa</item>
+        <item quantity="other">%1$s · %2$d üye · paylaşılan kasa</item>
+    </plurals>
     <string name="lib_teams_col_member">Üye</string>
     <string name="lib_teams_col_role">Rol</string>
     <string name="lib_teams_col_last_seen">Son görülme</string>

@@ -232,7 +232,12 @@
     <string name="lib_teams_event_unknown">Другое событие (%1$s)</string>
     <string name="lib_teams_shared_hosts_count">Общие хосты · %1$d</string>
     <string name="lib_teams_shared_snippets_count">Общие сниппеты · %1$d</string>
-    <string name="lib_teams_members_count">Участников: %1$d</string>
+    <plurals name="lib_teams_members_count">
+        <item quantity="one">%1$d участник</item>
+        <item quantity="few">%1$d участника</item>
+        <item quantity="many">%1$d участников</item>
+        <item quantity="other">%1$d участника</item>
+    </plurals>
     <string name="lib_teams_share_host">Поделиться хостом</string>
     <string name="lib_teams_share_snippet">Поделиться сниппетом</string>
     <string name="lib_teams_share_host_title">Поделиться хостом с командой</string>
@@ -287,7 +292,12 @@
     <!-- Экран команды: шапка, таблица участников, карточки (см. TeamsView) -->
     <string name="lib_teams_header_title">Команда</string>
     <!-- %1$s — название команды, %2$d — число участников -->
-    <string name="lib_teams_header_subtitle">%1$s · участников: %2$d · общее хранилище</string>
+    <plurals name="lib_teams_header_subtitle">
+        <item quantity="one">%1$s · %2$d участник · общее хранилище</item>
+        <item quantity="few">%1$s · %2$d участника · общее хранилище</item>
+        <item quantity="many">%1$s · %2$d участников · общее хранилище</item>
+        <item quantity="other">%1$s · %2$d участника · общее хранилище</item>
+    </plurals>
     <string name="lib_teams_col_member">Участник</string>
     <string name="lib_teams_col_role">Роль</string>
     <string name="lib_teams_col_last_seen">Последний вход</string>

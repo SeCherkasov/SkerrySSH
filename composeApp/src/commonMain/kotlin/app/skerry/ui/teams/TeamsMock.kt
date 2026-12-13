@@ -39,6 +39,7 @@ import app.skerry.ui.generated.resources.lib_teams_header_title
 import app.skerry.ui.generated.resources.lib_teams_invite
 import app.skerry.ui.generated.resources.lib_teams_sidebar
 import app.skerry.ui.theme.Skerry
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 // Preview path (LocalTeams == null): the same composables the live screen is built from, fed with
@@ -100,7 +101,7 @@ internal fun TeamsMockView() {
         Column(Modifier.weight(1f).fillMaxHeight().background(Skerry.colors.bg)) {
             SectionHeader(
                 title = stringResource(Res.string.lib_teams_header_title),
-                subtitle = stringResource(Res.string.lib_teams_header_subtitle, team.name, team.memberCount),
+                subtitle = pluralStringResource(Res.plurals.lib_teams_header_subtitle, team.memberCount, team.name, team.memberCount),
                 actions = { PrimaryButton(stringResource(Res.string.lib_teams_invite), onClick = {}, icon = "person_add") },
             )
             Row(Modifier.fillMaxSize()) {

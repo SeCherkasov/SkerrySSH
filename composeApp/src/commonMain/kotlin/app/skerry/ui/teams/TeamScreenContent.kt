@@ -84,6 +84,7 @@ import app.skerry.ui.host.rowSubtitle
 import app.skerry.ui.host.rowLabel
 import app.skerry.ui.theme.Skerry
 import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** How often the freshness pill re-reads the clock; a minute-grained label needs no finer tick. */
@@ -209,7 +210,7 @@ private fun TeamHeader(
 ) {
     SectionHeader(
         title = stringResource(Res.string.lib_teams_header_title),
-        subtitle = stringResource(Res.string.lib_teams_header_subtitle, untrustedLabel(team.name), team.memberCount),
+        subtitle = pluralStringResource(Res.plurals.lib_teams_header_subtitle, team.memberCount, untrustedLabel(team.name), team.memberCount),
         actions = {
             TeamHeaderActions(
                 lastSyncedAt = lastSyncedAt,
