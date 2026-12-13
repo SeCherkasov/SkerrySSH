@@ -31,8 +31,6 @@ import app.skerry.shared.terminal.TerminalState
 import app.skerry.shared.terminal.TerminalStepMark
 import app.skerry.shared.terminal.bracketedPasteWrap
 import app.skerry.shared.terminal.encodeMouseReport
-import app.skerry.shared.terminal.lineSelectionAt
-import app.skerry.shared.terminal.wordSelectionAt
 import kotlin.concurrent.Volatile
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
@@ -215,8 +213,8 @@ class TerminalScreenState(
         private set
 
     /** Current mouse selection (or `null` if nothing is selected). Render highlights it. */
-    var selection: TerminalSelection? by mutableStateOf(null)
-        private set
+    private val selections = SessionSelection { screen }
+    val selection: TerminalSelection? get() = selections.selection
 
     /**
      * Shell integration marks (OSC 133), oldest first, in [screen]'s row coordinates — one per
@@ -637,66 +635,17 @@ class TerminalScreenState(
         snapshotVersion++
     }
 
-    /** Start a selection at [pos] (mouse down): anchor and focus coincide, empty for now. */
-    fun beginSelection(pos: TerminalPos) {
-        selection = TerminalSelection(anchor = pos, focus = pos)
-    }
-
-    /** Extend the selection to [pos] (drag): moves focus, anchor stays put. */
-    fun extendSelection(pos: TerminalPos) {
-        selection = selection?.copy(focus = pos)
-    }
-
-    /**
-     * Select the whole word under [pos] (long-press): the contiguous run of non-space (or space)
-     * cells on the row ([wordSelectionAt]). An empty run does not set a selection.
-     */
-    fun selectWordAt(pos: TerminalPos) {
-        selection = wordSelectionAt(screen, pos).takeIf { !it.isEmpty }
-    }
-
-    /** Select the whole row under [pos] (mouse triple-click, [lineSelectionAt]). */
-    fun selectLineAt(pos: TerminalPos) {
-        selection = lineSelectionAt(screen, pos).takeIf { !it.isEmpty }
-    }
-
-    /**
-     * Move the selection's top-left bound to [pos] (dragging the start marker): the bottom-right
-     * bound stays as anchor, the new position becomes focus. No-op without a selection.
-     */
-    fun moveSelectionStart(pos: TerminalPos) {
-        selection = selection?.let { TerminalSelection(anchor = it.end, focus = pos) }
-    }
-
-    /**
-     * Move the selection's bottom-right bound to [pos] (dragging the end marker): the top-left
-     * bound stays as anchor, the new position becomes focus. No-op without a selection.
-     */
-    fun moveSelectionEnd(pos: TerminalPos) {
-        selection = selection?.let { TerminalSelection(anchor = it.start, focus = pos) }
-    }
-
-    /** Clear the selection (click / new input). */
-    fun clearSelection() {
-        selection = null
-    }
-
-    /** Text of the current selection to copy, or `null` if there is nothing to select. */
-    fun selectedText(): String? = selection
-        ?.takeIf { !it.isEmpty }
-        ?.extract(screen)
-        ?.takeIf { it.isNotEmpty() }
-
-    /** The path of the `file://` hyperlink the selection lies inside, or `null` (see [fileLinkPathOfSelection]). */
-    fun selectedFileLinkPath(): String? = selection?.let { fileLinkPathOfSelection(screen, it) }
-
-    /**
-     * The path the selection stands for: a `file://` link's target first - its text is only what the
-     * server chose to print - then the selected text itself when it reads as a path.
-     */
-    fun selectedPath(): String? = if (selectionIsSafePathCandidate()) {
-        selectedFileLinkPath() ?: filePathFromSelection(selectedText())
-    } else null
+    fun beginSelection(pos: TerminalPos) = selections.beginSelection(pos)
+    fun extendSelection(pos: TerminalPos) = selections.extendSelection(pos)
+    fun selectWordAt(pos: TerminalPos) = selections.selectWordAt(pos)
+    fun selectLineAt(pos: TerminalPos) = selections.selectLineAt(pos)
+    fun moveSelectionStart(pos: TerminalPos) = selections.moveSelectionStart(pos)
+    fun moveSelectionEnd(pos: TerminalPos) = selections.moveSelectionEnd(pos)
+    fun clearSelection() = selections.clearSelection()
+    fun selectedText(): String? = selections.selectedText()
+    internal fun selectedCopyText(): String? = selections.selectedCopyText()
+    fun selectedFileLinkPath(): String? = selections.selectedFileLinkPath()
+    fun selectedPath(): String? = selections.selectedPath()
 
     /**
      * Best-effort text of the last command and its output — for "explain this output" when nothing is
@@ -720,26 +669,11 @@ class TerminalScreenState(
 
     /** Selects a command's output — the gutter marker's click. Copy then works as with any selection. */
     fun selectCommandOutput(mark: ShellCommandMark) {
-        selection = commandOutputSelection(mark)?.takeIf { !it.isEmpty }
+        selections.selectRange(commandOutputSelection(mark))
     }
 
-    /**
-     * In-app PRIMARY buffer: text of the last mouse selection. Used for middle-click paste where
-     * the system PRIMARY selection is unavailable (Wayland: AWT `getSystemSelection()`==null) —
-     * paste then falls back to this instead of CLIPBOARD.
-     */
-    var primarySelection: String? = null
-        private set
-
-    /**
-     * Capture the current selection as PRIMARY (called when a mouse selection completes). Returns
-     * the saved text, or `null` if there is nothing to select (buffer is then left untouched).
-     */
-    fun capturePrimarySelection(): String? {
-        val text = selectedCopyText() ?: return null
-        primarySelection = text
-        return text
-    }
+    val primarySelection: String? get() = selections.primarySelection
+    fun capturePrimarySelection(): String? = selections.capturePrimarySelection()
 
     // --- Autocomplete ---
     // The engine tracks the line the user is typing and suggests a completion from this session's
