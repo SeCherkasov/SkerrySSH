@@ -55,6 +55,17 @@ class MoshBootstrapTest {
     }
 
     @Test
+    fun `missing locale data does not mean the executable is missing`() {
+        val diagnostic = "mosh-server needs a UTF-8 native locale to run.\n" +
+            "locale: Cannot set LC_CTYPE to default locale: No such file or directory"
+        assertIs<MoshBootstrapResult.LocaleUnsupported>(MoshBootstrap.parse(1, "", diagnostic))
+        assertIs<MoshBootstrapResult.NotInstalled>(
+            MoshBootstrap.parse(127, "", "locale: en_US.UTF-8 unavailable\nmosh-server: command not found"),
+        )
+        assertIs<MoshBootstrapResult.NotInstalled>(MoshBootstrap.parse(1, "", "mosh-server: No such file or directory"))
+    }
+
+    @Test
     fun `anything else is a generic failure carrying the server output`() {
         val r = MoshBootstrap.parse(exitCode = 1, stdout = "boom", stderr = "err")
         val f = assertIs<MoshBootstrapResult.Failed>(r)

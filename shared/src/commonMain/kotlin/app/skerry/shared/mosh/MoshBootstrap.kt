@@ -32,12 +32,14 @@ object MoshBootstrap {
         }
         val combined = listOf(stdout, stderr).filter { it.isNotBlank() }.joinToString("\n").trim()
         return when {
-            exitCode == 127 || combined.contains("command not found", ignoreCase = true) ||
-                combined.contains("No such file or directory", ignoreCase = true) ->
+            exitCode == 127 || combined.contains("command not found", ignoreCase = true) ->
                 MoshBootstrapResult.NotInstalled
+            // A missing locale database can also produce "No such file or directory".
             combined.contains("UTF-8", ignoreCase = true) &&
                 combined.contains("locale", ignoreCase = true) ->
                 MoshBootstrapResult.LocaleUnsupported
+            combined.contains("No such file or directory", ignoreCase = true) ->
+                MoshBootstrapResult.NotInstalled
             else -> MoshBootstrapResult.Failed(combined)
         }
     }
