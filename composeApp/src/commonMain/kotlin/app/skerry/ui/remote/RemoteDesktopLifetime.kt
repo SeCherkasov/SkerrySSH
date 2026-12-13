@@ -18,7 +18,7 @@ internal class RemoteDesktopLifetime(
     private val scope: CoroutineScope,
     private val onClose: () -> Unit,
 ) {
-    val input = RemoteInputActor(session)
+    val input = RemoteInputActor(session) { markClosed(RemoteDesktopUpdate.Closed(false)) }
     private var inputJob: Job? = null
     private val closed = MutableStateFlow<RemoteDesktopUpdate.Closed?>(null)
     val close = closed.asStateFlow()
@@ -36,6 +36,7 @@ internal class RemoteDesktopLifetime(
                 if (currentCoroutineContext().isActive) markClosed(RemoteDesktopUpdate.Closed(false))
             }
         }
+        inputJob?.invokeOnCompletion { input.stop() }
         scope.launch {
             try {
                 session.updates.takeWhile { update ->

@@ -2,112 +2,112 @@ package app.skerry.ui.remote
 
 import app.skerry.shared.graphics.RemoteDesktopSession
 import app.skerry.shared.graphics.RemoteKeyEvent
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 
 /**
- * The one input writer per session (F-10): draining a single channel is what gives input the order
- * it was made in — the fire-and-forget launches this replaced raced each other across dispatcher
- * threads, so a key-up could overtake its key-down and a click could run ahead of the move that
- * aimed it. It is also the only place moves coalesce (F-11): a run of pure moves collapses to the
- * freshest and is paced to [MOVE_INTERVAL], while a queued click, key or wheel is never made to
- * wait behind that pacing — the pending move goes out first, so a click always lands at a fresh
- * position.
- *
- * Owned and driven by [RemoteDesktopScreenState]; extracted because it is a self-contained unit
- * with state of its own ([actorLastMask], [lastMoveAt]) that nothing else may touch.
+ * One ordered writer per session. At most [MAX_PENDING] queued events plus the one being
+ * written. A stalled transport must not accumulate moves or silently lose a release:
+ * if another edge cannot fit, retire the session through [onOverload].
  */
-internal class RemoteInputActor(private val session: RemoteDesktopSession) {
-
+internal class RemoteInputActor(
+    private val session: RemoteDesktopSession,
+    private val onOverload: () -> Unit,
+) {
     sealed interface Write
     data class PointerWrite(val x: Int, val y: Int, val mask: Int, val wheel: Boolean = false) : Write
     data class KeyWrite(val event: RemoteKeyEvent, val down: Boolean) : Write
     data class LockWrite(val keys: LockKeys) : Write
 
-    private val input = Channel<Write>(Channel.UNLIMITED)
+    private class Move(val pointer: PointerWrite) : Write
 
-    /** Enqueue one write; order of submission is the order the transport will see. */
-    fun submit(write: Write) {
-        input.trySend(write)
-    }
-
-    /** Discard queued input as soon as the screen learns that the session ended. */
-    fun stop() = input.cancel()
-
-    /** The drain loop; runs until the session scope is cancelled. */
-    suspend fun run() {
-        var pending: Write? = null
-        while (true) {
-            val event = pending ?: input.receive()
-            pending = when (event) {
-                is PointerWrite ->
-                    if (event.wheel) {
-                        // A notch and its release are edges the user made: pacing them like moves
-                        // put up to [MOVE_INTERVAL] between the pairs of one gesture, which reads
-                        // as a scroll that sometimes does nothing (issue #265). The mask the
-                        // release repeats is not a new button state either, so the actor's own
-                        // record of the held buttons is left alone.
-                        session.sendPointer(event.x, event.y, event.mask)
-                        null
-                    } else if (event.mask == actorLastMask) {
-                        sendCollapsedMove(event)
-                    } else {
-                        session.sendPointer(event.x, event.y, event.mask)
-                        // Wheel bits are edges, not state: the mask a later move repeats has none.
-                        actorLastMask = event.mask and BUTTONS_ONLY
-                        null
-                    }
-
-                is KeyWrite -> {
-                    session.sendKey(event.event, event.down)
-                    null
-                }
-
-                is LockWrite -> {
-                    session.syncLockKeys(event.keys.scroll, event.keys.num, event.keys.caps)
-                    null
-                }
-            }
-        }
-    }
-
-    private var actorLastMask = 0
+    private val lock = SynchronizedObject()
+    private val pending = ArrayDeque<Write>()
+    private val ready = Channel<Unit>(Channel.CONFLATED)
+    private var stopped = false
+    private var submittedMask = 0
     private var lastMoveAt: TimeSource.Monotonic.ValueTimeMark? = null
 
-    /**
-     * Send the freshest of the queued pure moves, pacing the stream to [MOVE_INTERVAL] — but only
-     * while nothing else waits. Returns the first non-move it ran into, which the caller handles
-     * next, so a click is delivered right after the move that positioned it and is never delayed.
-     */
-    private suspend fun sendCollapsedMove(first: PointerWrite): Write? {
-        var move = first
-        var interrupt: Write? = null
-        fun collapseQueuedMoves() {
-            while (interrupt == null) {
-                val queued = input.tryReceive().getOrNull() ?: return
-                if (queued is PointerWrite && queued.mask == actorLastMask) move = queued else interrupt = queued
+    internal val pendingCount get() = synchronized(lock) { pending.size }
+
+    fun submit(write: Write) {
+        val overflow = synchronized(lock) {
+            if (stopped) return
+            val event = classify(write)
+            if (event is Move && pending.lastOrNull() is Move) pending.removeLast()
+            if (pending.size == MAX_PENDING) {
+                stopped = true
+                pending.clear()
+                true
+            } else {
+                pending.addLast(event)
+                false
             }
         }
-        collapseQueuedMoves()
-        if (interrupt == null) {
-            val since = lastMoveAt?.elapsedNow()
-            if (since != null && since < MOVE_INTERVAL) {
-                delay(MOVE_INTERVAL - since)
-                collapseQueuedMoves()
-            }
-        }
-        lastMoveAt = TimeSource.Monotonic.markNow()
-        session.sendPointer(move.x, move.y, move.mask)
-        return interrupt
+        if (overflow) onOverload() else ready.trySend(Unit)
     }
 
-    private companion object {
-        /** Floor between two pure moves: ~120/s, about what a mature client sends (F-11). */
-        val MOVE_INTERVAL = 8.milliseconds
+    /** Compare against submitted state. A drag may replace another drag, never its initial press. */
+    private fun classify(write: Write): Write {
+        if (write !is PointerWrite || write.wheel) return write
+        if (write.mask == submittedMask) return Move(write)
+        submittedMask = write.mask and BUTTONS_ONLY
+        return write
+    }
 
-        /** The state-carrying bits of the RFB mask; wheel bits (3..6) are edges and never repeat. */
-        const val BUTTONS_ONLY = 0b110000111
+    fun stop() {
+        synchronized(lock) {
+            stopped = true
+            pending.clear()
+        }
+        ready.cancel()
+    }
+
+    suspend fun run() {
+        try {
+            while (ready.receiveCatching().isSuccess) drainPending()
+        } finally {
+            stop()
+        }
+    }
+
+    private suspend fun drainPending() {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            when (val event = synchronized(lock) { pending.removeFirstOrNull() } ?: break) {
+                is Move -> sendMove(event)
+                is PointerWrite -> sendPointer(event)
+                is KeyWrite -> session.sendKey(event.event, event.down)
+                is LockWrite -> session.syncLockKeys(event.keys.scroll, event.keys.num, event.keys.caps)
+            }
+        }
+    }
+
+    private suspend fun sendPointer(event: PointerWrite) = session.sendPointer(event.x, event.y, event.mask)
+
+    private suspend fun sendMove(first: Move) {
+        val since = lastMoveAt?.elapsedNow()
+        if (since != null && since < MOVE_INTERVAL && synchronized(lock) { pending.isEmpty() }) {
+            delay(MOVE_INTERVAL - since)
+        }
+        // While pacing, a newer position may have arrived before the next edge.
+        val move = synchronized(lock) {
+            if (stopped) return
+            if (pending.firstOrNull() is Move) pending.removeFirst() as Move else first
+        }
+        lastMoveAt = TimeSource.Monotonic.markNow()
+        sendPointer(move.pointer)
+    }
+
+    companion object {
+        const val MAX_PENDING = 1024
+        private val MOVE_INTERVAL = 8.milliseconds
+        private const val BUTTONS_ONLY = 0b110000111
     }
 }
