@@ -1,0 +1,3 @@
+<resources>
+    <string name="lib_teams_err_session_ended">Session ended. Reconnect in Sync settings.</string>
+</resources>

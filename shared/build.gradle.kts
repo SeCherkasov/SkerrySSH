@@ -21,6 +21,15 @@ kotlin {
             // A packaged app's JVM carries this jpackage restart marker; the tests prove it never
             // leaks into a spawned inference host (see LlmHostCommandLine.scrubEnvironment).
             environment("_JPACKAGE_LAUNCHER", "1")
+            // The test process environment is captured in the configuration cache. Track the
+            // opt-in fixture settings explicitly so changing or unsetting one refreshes it.
+            listOf(
+                "SKERRY_RDP_HOST", "SKERRY_RDP_PORT", "SKERRY_RDP_USER", "SKERRY_RDP_PASSWORD",
+                "SKERRY_RDP_DOMAIN", "SKERRY_OPENSSH_TESTS", "SKERRY_LOCAL_AI_MODEL",
+                "SKERRY_LOCAL_AI_DOWNLOAD_IT", "SKERRY_BENCH",
+            ).forEach { name ->
+                providers.environmentVariable(name).orNull?.let { environment(name, it) }
+            }
             // Read by LlamatikNativeIsaTest to decide whether a guard it cannot run is a failure or
             // a skip. A Gradle property rather than an environment variable: workers inherit the
             // daemon's environment, so a variable set on this invocation would not reach a daemon

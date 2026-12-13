@@ -1,6 +1,7 @@
 package app.skerry.ui.sync
 
 import app.skerry.shared.platformName
+import app.skerry.shared.share.SessionShareClient
 import app.skerry.shared.sync.AccountSummary
 import app.skerry.shared.sync.DeviceInfo
 import app.skerry.shared.sync.DeviceLocalRecords
@@ -305,6 +306,8 @@ class SyncCoordinator(
         val session: SyncSession,
         val epoch: Long,
         val link: ServerLink,
+        val team: TeamClient?,
+        val share: SessionShareClient?,
     )
 
     // @Volatile: written/read from independent coroutines on [scope] (Dispatchers.Default thread pool):
@@ -370,14 +373,49 @@ class SyncCoordinator(
      */
     fun currentTeamLink(): TeamLink? {
         val live = liveRef ?: return null
-        val team = live.client as? TeamClient ?: return null
+        val team = live.team ?: return null
         return TeamLink(live.session, team, live.link.cursorKey)
+    }
+
+    private fun newLiveSession(c: SyncClient, s: SyncSession, epoch: Long, link: ServerLink): LiveSession {
+        val requests = object : TeamRequests {
+            override suspend fun <T> run(operation: suspend (SyncSession) -> T): T =
+                onTeamRequest(c, epoch, operation)
+        }
+        val team = (c as? TeamClient)?.let { AuthenticatedTeamClient(it, requests) }
+        val share = (c as? SessionShareClient)?.let { AuthenticatedShareClient(it, requests) }
+        return LiveSession(c, s, epoch, link, team, share)
+    }
+
+    /** Refresh a rejected Teams request once, scoped to the transport and generation that began it. */
+    private suspend fun <T> onTeamRequest(c: SyncClient, epoch: Long, operation: suspend (SyncSession) -> T): T {
+        val live = liveRef?.takeIf { it.client === c && it.epoch == epoch }
+            ?: throw SyncException(SyncException.Kind.UNAUTHORIZED, "Teams session ended")
+        return try {
+            operation(live.session)
+        } catch (e: SyncException) {
+            if (e.kind != SyncException.Kind.UNAUTHORIZED) throw e
+            val refreshed = syncMutex.withLock {
+                if (sessionEpoch != epoch || client !== c) RefreshResult.StandDown
+                else refreshSessionLocked(c, live.session)
+            }
+            when (refreshed) {
+                RefreshResult.Refreshed -> {
+                    val fresh = syncMutex.withLock {
+                        liveRef?.takeIf { it.epoch == epoch && it.client === c }?.session
+                    } ?: throw e
+                    operation(fresh)
+                }
+                is RefreshResult.Failed -> throw refreshed.cause
+                RefreshResult.Dead, RefreshResult.StandDown -> throw e
+            }
+        }
     }
 
     /** The session-sharing relay of the live session, paired the same way as [currentTeamLink]. */
     fun currentShareLink(): ShareLink? {
         val live = liveRef ?: return null
-        val relay = live.client as? app.skerry.shared.share.SessionShareClient ?: return null
+        val relay = live.share ?: return null
         return ShareLink(live.session, relay)
     }
 
@@ -739,7 +777,7 @@ class SyncCoordinator(
                 watchJob?.cancel() // cancel only — the join stays in startWatch, under opMutex
                 pushJob?.cancel()
                 pausedSession = null
-                liveRef = LiveSession(syncClient, newSession, sessionEpoch, link)
+                liveRef = newLiveSession(syncClient, newSession, sessionEpoch, link)
                 onPublished()
                 // A retry loop armed for the previous session must not carry its escalated backoff into
                 // this one — the fresh session's first network failure re-arms from the minimum.
@@ -1632,7 +1670,7 @@ class SyncCoordinator(
         if (live.session !== stale) return RefreshResult.StandDown
         // Same generation: a rotation is the same session with new tokens, and the subscriptions that
         // belong to it must keep running.
-        liveRef = LiveSession(live.client, fresh, live.epoch, live.link)
+        liveRef = LiveSession(live.client, fresh, live.epoch, live.link, live.team, live.share)
         resealRefreshToken(fresh)
         return RefreshResult.Refreshed
     }
@@ -2028,7 +2066,7 @@ class SyncCoordinator(
             _status.value = SyncStatus.Failed(SyncFailureReason.ConnectFailed, e.message)
             return false
         }
-        liveRef = LiveSession(reopened, paused.session, ++sessionEpoch, paused.link)
+        liveRef = newLiveSession(reopened, paused.session, ++sessionEpoch, paused.link)
         pausedSession = null
         true
     }

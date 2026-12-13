@@ -52,6 +52,8 @@ import app.skerry.shared.snippet.VaultSnippetStore
 
 /** Typed cause of a Teams operation failure (text in the UI layer, syncFailureText style). */
 enum class TeamsFailure {
+    /** The session cannot be renewed; reconnect to the sync server. */
+    SessionEnded,
     NotConnected, VaultLocked, NoRecipientKey, RecipientKeyChanged, AlreadyInvited, NoSuchAccount,
     KeyMissing, Network, Protocol, Forbidden, VaultUnreadable,
     RecordTooLarge, RequestTooLarge,
@@ -111,7 +113,8 @@ enum class TeamsFailure {
  */
 internal fun SyncException.Kind?.toTeamsFailure(status: Int? = null): TeamsFailure = when (this) {
     SyncException.Kind.NETWORK -> TeamsFailure.Network
-    SyncException.Kind.UNAUTHORIZED, SyncException.Kind.FORBIDDEN -> TeamsFailure.Forbidden
+    SyncException.Kind.UNAUTHORIZED -> TeamsFailure.SessionEnded
+    SyncException.Kind.FORBIDDEN -> TeamsFailure.Forbidden
     SyncException.Kind.NOT_FOUND -> TeamsFailure.NoSuchAccount
     SyncException.Kind.CONFLICT -> TeamsFailure.AlreadyInvited
     SyncException.Kind.TOO_MANY_REQUESTS -> TeamsFailure.TooManyRequests
@@ -435,7 +438,6 @@ class TeamsCoordinator(
             val identity = publishIdentity(s, c)
             val remote = c.listTeams(s)
             current()
-            spaceKeys.adoptRotatedKeys(s, c, remote, identity)
             publishTeams(s, c, remote, identity)
             current()
             // Keys of teams we were removed from (or that were deleted) are no longer needed.
@@ -963,6 +965,10 @@ class TeamsCoordinator(
         stripFields: Set<String> = emptySet(),
     ): Boolean {
         val target = spaceVault(ref) ?: run { markError(TeamsFailure.KeyMissing); return false }
+        if (!spaceSync.canWrite(ref.teamId)) {
+            markError(TeamsFailure.Forbidden)
+            return false
+        }
         val elsewhere = spacesOf(ref.teamId).filter { it != ref }
             .any { space -> spaces.vault(space)?.records()?.any { it.id == recordId && !it.deleted } == true }
         if (elsewhere) {
@@ -979,6 +985,7 @@ class TeamsCoordinator(
 
     /** Remove a record from a team space (the tombstone reaches everyone holding that space's key). */
     suspend fun unshareRecord(ref: TeamScopeRef, recordId: String) {
+        if (!spaceSync.canWrite(ref.teamId)) return markError(TeamsFailure.Forbidden)
         spaceVault(ref)?.remove(recordId) ?: return
         _revision.value++ // local mutation: syncSpace below yields pulled==0 on our own tombstone
         syncSpace(ref)
@@ -1039,7 +1046,6 @@ class TeamsCoordinator(
         val identity = identityStore.load()
         val remote = c.listTeams(s)
         current()
-        if (identity != null) spaceKeys.adoptRotatedKeys(s, c, remote, identity)
         publishTeams(s, c, remote, identity)
         onTeamsChanged()
         maybeRecoverKeys()
@@ -1055,6 +1061,10 @@ class TeamsCoordinator(
     /** Map server summaries to [TeamUi]; the display name comes from the local key or the invite envelope. */
     private suspend fun publishTeams(s: SyncSession, c: TeamClient, remote: List<TeamSummary>, identity: AccountIdentity?) {
         val current = spaceSync.guard(s, c)
+        current()
+        spaceSync.updateMembership(s, c, remote)
+        if (identity != null) spaceKeys.adoptRotatedKeys(s, c, remote, identity)
+        current()
         val keys = keyStore.list()
         val teams = remote.map { t ->
             val entry = keys[t.id]

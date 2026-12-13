@@ -4,8 +4,12 @@ import app.skerry.shared.ssh.PtySize
 import app.skerry.shared.terminal.TerminalSession
 import app.skerry.shared.terminal.TerminalState
 import app.skerry.shared.vault.DataKey
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,7 +66,22 @@ class SharedSessionViewer(
 
     private val _geometry = MutableStateFlow<ShareFrame.Resize?>(null)
 
+    private val controlLock = SynchronizedObject()
     private val _controlGranted = MutableStateFlow(false)
+    private val _controlRequestPending = MutableStateFlow(false)
+    // Keep the original socket ID for the first request. Rotate after each decision so
+    // an old acknowledgement cannot put a resolved request back on screen.
+    private var nextRequestId = sender
+    private var activeRequestId: Long? = null
+    private var expiry: Job? = null
+
+    /** An admitted request awaiting the host's decision. Older hosts cannot confirm admission. */
+    val controlRequestPending: StateFlow<Boolean> = _controlRequestPending.asStateFlow()
+
+    private val _controlRequestsAllowed = MutableStateFlow(true)
+
+    /** False when the host announces a permanently read-only session; legacy hosts allow asking. */
+    val controlRequestsAllowed: StateFlow<Boolean> = _controlRequestsAllowed.asStateFlow()
 
     /** Whether the host currently lets viewers type. Until then this view is read-only. */
     val controlGranted: StateFlow<Boolean> = _controlGranted.asStateFlow()
@@ -84,7 +103,28 @@ class SharedSessionViewer(
                     when (val frame = codec.open(teamKey, event.frame, ShareDirection.HOST_TO_GUEST)) {
                         is ShareFrame.Output -> _output.emit(frame.bytes)
                         is ShareFrame.Resize -> _geometry.value = frame
-                        is ShareFrame.ControlState -> _controlGranted.value = frame.granted
+                        is ShareFrame.ControlRequestAccepted -> synchronized(controlLock) {
+                            if (frame.requestId == activeRequestId && canRequestControl() && !_controlRequestPending.value) {
+                                _controlRequestPending.value = true
+                                expiry = launch {
+                                    delay(CONTROL_REQUEST_LIFETIME)
+                                    synchronized(controlLock) {
+                                        if (frame.requestId == activeRequestId) clearRequest()
+                                    }
+                                }
+                            }
+                        }
+                        is ShareFrame.ControlState -> synchronized(controlLock) {
+                            clearRequest()
+                            _controlGranted.value = frame.granted && _controlRequestsAllowed.value
+                        }
+                        is ShareFrame.ControlPolicy -> synchronized(controlLock) {
+                            _controlRequestsAllowed.value = frame.requestsAllowed
+                            if (!frame.requestsAllowed) {
+                                clearRequest()
+                                _controlGranted.value = false
+                            }
+                        }
                         ShareFrame.End -> {
                             cleanExit = true
                             return@launch
@@ -116,9 +156,36 @@ class SharedSessionViewer(
         channel.send(codec.seal(teamKey, ShareFrame.Hello(sender, accountId), ShareDirection.GUEST_TO_HOST))
     }
 
+    /** Called under [controlLock] on answer, expiry or teardown. */
+    private fun clearRequest() {
+        expiry?.cancel()
+        expiry = null
+        if (activeRequestId != null) nextRequestId = Random.nextLong()
+        activeRequestId = null
+        _controlRequestPending.value = false
+    }
+
+    private fun canRequestControl(): Boolean =
+        _controlRequestsAllowed.value && !_controlGranted.value && _state.value == TerminalState.Open
+
     /** Asks the host for permission to type ("request remote control"). */
     suspend fun requestControl() {
-        channel.send(codec.seal(teamKey, ShareFrame.ControlRequest(sender), ShareDirection.GUEST_TO_HOST))
+        val requestId = synchronized(controlLock) {
+            if (!canRequestControl() || _controlRequestPending.value) null
+            else {
+                // Reuse an unconfirmed attempt: a rapid retry must not invalidate an ACK already
+                // in flight. A host decision clears the ID, so a delayed older ACK cannot revive it.
+                nextRequestId.also { activeRequestId = it }
+            }
+        } ?: return
+        try {
+            channel.send(codec.seal(teamKey, ShareFrame.ControlRequest(requestId), ShareDirection.GUEST_TO_HOST))
+        } catch (e: Exception) {
+            synchronized(controlLock) {
+                if (activeRequestId == requestId && !_controlRequestPending.value) clearRequest()
+            }
+            throw e
+        }
     }
 
     /** Sends keystrokes to the host; they land only if the host allows viewer input. */
@@ -142,8 +209,12 @@ class SharedSessionViewer(
      * host's End arrived first, a later socket close must not rewrite it.
      */
     private fun markClosed(cleanExit: Boolean) {
-        _state.update { current ->
-            if (current == TerminalState.Open) TerminalState.Closed(cleanExit) else current
+        synchronized(controlLock) {
+            clearRequest()
+            _controlGranted.value = false
+            _state.update { current ->
+                if (current == TerminalState.Open) TerminalState.Closed(cleanExit) else current
+            }
         }
     }
 }

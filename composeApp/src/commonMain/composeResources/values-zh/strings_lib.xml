@@ -226,7 +226,10 @@
     <string name="lib_teams_event_unknown">其他事件（%1$s）</string>
     <string name="lib_teams_shared_hosts_count">共享的主机 · %1$d</string>
     <string name="lib_teams_shared_snippets_count">共享的片段 · %1$d</string>
-    <string name="lib_teams_members_count">%1$d 个成员</string>
+    <plurals name="lib_teams_members_count">
+        <item quantity="one">%1$d 个成员</item>
+        <item quantity="other">%1$d 个成员</item>
+    </plurals>
     <string name="lib_teams_share_host">共享主机</string>
     <string name="lib_teams_share_snippet">共享片段</string>
     <string name="lib_teams_share_host_title">与团队共享主机</string>
@@ -281,7 +284,10 @@
     <!-- 团队界面：标题栏、成员表、汇总卡片（见 TeamsView） -->
     <string name="lib_teams_header_title">团队</string>
     <!-- %1$s — 团队名称，%2$d — 成员数 -->
-    <string name="lib_teams_header_subtitle">%1$s · %2$d 名成员 · 共享保险库</string>
+    <plurals name="lib_teams_header_subtitle">
+        <item quantity="one">%1$s · %2$d 名成员 · 共享保险库</item>
+        <item quantity="other">%1$s · %2$d 名成员 · 共享保险库</item>
+    </plurals>
     <string name="lib_teams_col_member">成员</string>
     <string name="lib_teams_col_role">角色</string>
     <string name="lib_teams_col_last_seen">最近活动</string>
@@ -316,7 +322,6 @@
     <string name="lib_teams_share_runbook">共享运行手册</string>
     <string name="lib_teams_share_runbook_title">与团队共享运行手册</string>
     <string name="lib_teams_shared_runbooks_count">共享的运行手册 · %1$d</string>
-    <string name="lib_teams_runbook_steps">%1$d 步</string>
     <string name="lib_teams_record_runbook">运行手册</string>
     <string name="lib_teams_scope_access_unknown">无法获取访问列表 — 服务器未响应</string>
 

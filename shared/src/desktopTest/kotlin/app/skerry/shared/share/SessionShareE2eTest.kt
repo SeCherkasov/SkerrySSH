@@ -75,9 +75,11 @@ class SessionShareE2eTest {
                         channel = channel,
                         output = output,
                         toShell = { typedIntoShell.send(it) },
-                        geometry = { ShareFrame.Resize(120, 40) },
-                        allowInput = { true },
-                        onViewers = { viewerCounts.trySend(it) },
+                        callbacks = SessionShareHost.Callbacks(
+                            geometry = { ShareFrame.Resize(120, 40) },
+                            allowInput = { true },
+                            onViewers = { viewerCounts.trySend(it) },
+                        ),
                     )
                     hostReady.complete(host)
                     host.run()
@@ -176,7 +178,7 @@ class SessionShareE2eTest {
                     opened.complete(Unit)
                     SessionShareHost(
                         codec, teamKey, channel, MutableSharedFlow(), {},
-                        { ShareFrame.Resize(80, 24) }, { false }, {},
+                        SessionShareHost.Callbacks({ ShareFrame.Resize(80, 24) }, { false }, {}),
                     ).run()
                 }
             }

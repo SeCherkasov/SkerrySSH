@@ -74,6 +74,7 @@ import app.skerry.ui.generated.resources.lib_teams_empty_subtitle
 import app.skerry.ui.generated.resources.lib_teams_empty_title
 import app.skerry.ui.generated.resources.lib_teams_err_already_invited
 import app.skerry.ui.generated.resources.lib_teams_err_already_shared
+import app.skerry.ui.generated.resources.lib_teams_err_session_ended
 import app.skerry.ui.generated.resources.lib_teams_err_forbidden
 import app.skerry.ui.generated.resources.lib_teams_err_invite_unverified
 import app.skerry.ui.generated.resources.lib_teams_err_identity_kept
@@ -430,6 +431,7 @@ internal fun TeamsErrorLine(
 /** Text for a typed Teams error (analogous to syncFailureText). */
 @Composable
 internal fun teamsFailureText(f: TeamsFailure): String = when (f) {
+    TeamsFailure.SessionEnded -> stringResource(Res.string.lib_teams_err_session_ended)
     TeamsFailure.NotConnected -> stringResource(Res.string.lib_teams_err_not_connected)
     TeamsFailure.VaultLocked -> stringResource(Res.string.lib_teams_err_vault_locked)
     TeamsFailure.NoRecipientKey -> stringResource(Res.string.lib_teams_err_no_recipient_key, stringResource(Res.string.rail_team))

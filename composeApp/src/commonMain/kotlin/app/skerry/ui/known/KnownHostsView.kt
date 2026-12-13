@@ -326,7 +326,7 @@ private fun KnownRowLive(entry: KnownHostEntry, mono: FontFamily, onForget: () -
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Txt(host.host, color = Skerry.colors.textBright, size = 12.sp, font = mono, modifier = Modifier.weight(1f))
+            Txt(host.endpointLabel(), color = Skerry.colors.textBright, size = 12.sp, font = mono, modifier = Modifier.weight(1f))
             Txt(displayKeyType(host.keyType), color = Skerry.colors.dim, size = 12.sp, modifier = Modifier.width(90.dp))
             Txt(shortFingerprint(host.fingerprint), color = if (changed) Skerry.colors.sunset else Skerry.colors.dim, size = 11.sp, font = mono, modifier = Modifier.weight(1.4f))
             Txt(displayFirstSeen(host.firstSeen), color = Skerry.colors.faint, size = 12.sp, modifier = Modifier.width(100.dp))

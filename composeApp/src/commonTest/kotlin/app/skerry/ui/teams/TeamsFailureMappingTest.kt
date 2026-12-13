@@ -25,9 +25,9 @@ class TeamsFailureMappingTest {
     }
 
     @Test
-    fun `the existing mappings are unchanged`() {
+    fun `authentication expiry requests reconnect while other failures retain their meaning`() {
         assertEquals(TeamsFailure.Network, SyncException.Kind.NETWORK.toTeamsFailure())
-        assertEquals(TeamsFailure.Forbidden, SyncException.Kind.UNAUTHORIZED.toTeamsFailure())
+        assertEquals(TeamsFailure.SessionEnded, SyncException.Kind.UNAUTHORIZED.toTeamsFailure())
         assertEquals(TeamsFailure.NoSuchAccount, SyncException.Kind.NOT_FOUND.toTeamsFailure())
         assertEquals(TeamsFailure.AlreadyInvited, SyncException.Kind.CONFLICT.toTeamsFailure())
         // GONE has no team-level meaning (it's a pairing-code state) and stays generic.

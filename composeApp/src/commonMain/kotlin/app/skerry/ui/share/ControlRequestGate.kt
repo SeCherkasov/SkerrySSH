@@ -1,6 +1,7 @@
 package app.skerry.ui.share
 
 import androidx.compose.runtime.Stable
+import app.skerry.shared.share.CONTROL_REQUEST_LIFETIME
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -134,7 +135,7 @@ class ControlRequestGate(private val source: TimeSource = TimeSource.Monotonic) 
  * the host one prompt a minute instead of one per frame, short enough that a colleague who was told
  * no and then genuinely needs the keyboard can ask again in the same session.
  */
-internal val CONTROL_REASK_WINDOW = 60.seconds
+internal val CONTROL_REASK_WINDOW = CONTROL_REQUEST_LIFETIME
 
 /**
  * The least time between two questions, whoever they name. The per-account window is keyed on a

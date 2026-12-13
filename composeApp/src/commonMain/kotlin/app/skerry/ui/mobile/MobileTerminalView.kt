@@ -1,6 +1,8 @@
 package app.skerry.ui.mobile
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,14 +41,8 @@ import app.skerry.ui.terminal.lastFailedCommand
 import app.skerry.ui.terminal.TerminalScreen
 import app.skerry.ui.terminal.autoFitFloor
 import app.skerry.ui.terminal.RecordingOutcome
-import app.skerry.shared.share.ShareFrame
 import app.skerry.ui.app.LocalSessionShare
-import app.skerry.ui.generated.resources.share_session
-import app.skerry.ui.generated.resources.share_session_stop
-import app.skerry.ui.share.ShareSource
-import app.skerry.ui.share.ShareUiState
 import app.skerry.ui.share.shareableTeams
-import app.skerry.ui.share.viewersMayOnlyWatch
 import app.skerry.ui.terminal.recordingOutcomeMessage
 import app.skerry.ui.generated.resources.Res
 import app.skerry.ui.generated.resources.lib_snippets_screen_title
@@ -371,10 +367,11 @@ fun MobileTerminalScreen(state: MobileDesignState) {
             MobileBottomSheet(
                 onDismiss = { menuOpen = false },
                 panelModifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                maxHeightFraction = 0.9f,
             ) {
                 Txt(active?.displayTitle ?: stringResource(Res.string.term_mobile_title_fallback), color = Skerry.colors.text, size = 15.sp, weight = FontWeight.SemiBold)
                 Spacer(Modifier.height(14.dp))
-                Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 8.dp)) {
                     if (activeTerminal != null) {
                         MobileSheetButton(
                             label = stringResource(Res.string.term_palette_title),
@@ -415,39 +412,7 @@ fun MobileTerminalScreen(state: MobileDesignState) {
                         )
                     }
                     if (activeTerminal != null) {
-                        // Share this session with a team (desktop parity: the toolbar's cast toggle).
-                        // Starting picks the first team with a key; stopping needs no choice at all.
-                        val shareState = share?.state
-                        val sharing = shareState is ShareUiState.Live
-                        val target = shareTeams.firstOrNull()
-                        if (sharing || target != null) {
-                            MobileSheetButton(
-                                label = stringResource(if (sharing) Res.string.share_session_stop else Res.string.share_session),
-                                onClick = {
-                                    menuOpen = false
-                                    if (sharing) {
-                                        share?.stop()
-                                    } else if (target != null && active != null) {
-                                        share?.share(
-                                            teamId = target.first,
-                                            teamName = target.second,
-                                            paneId = active.id,
-                                            label = active.displayTitle.ifBlank { active.subtitle },
-                                            source = ShareSource(
-                                                output = activeTerminal.ptyOutput,
-                                                toShell = { bytes -> activeTerminal.sendSharedInput(bytes) },
-                                                geometry = { ShareFrame.Resize(activeTerminal.cols, activeTerminal.rows) },
-                                                sessionState = activeTerminal.state,
-                                            ),
-                                            readOnlyOnly = viewersMayOnlyWatch(activeTerminal.guardPolicy),
-                                        )
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                                icon = if (sharing) "cast_connected" else "cast",
-                                filled = false,
-                            )
-                        }
+                        MobileSessionShareActions(active, share, shareTeams, onClose = { menuOpen = false })
                         // Recording toggle: stopping opens a Save-As for the .cast; nothing is
                         // written until the user picks a file.
                         val recording = activeTerminal.recording

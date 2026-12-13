@@ -229,7 +229,10 @@
     <string name="lib_teams_event_unknown">Anderes Ereignis (%1$s)</string>
     <string name="lib_teams_shared_hosts_count">Geteilte Hosts · %1$d</string>
     <string name="lib_teams_shared_snippets_count">Geteilte Snippets · %1$d</string>
-    <string name="lib_teams_members_count">%1$d Mitglieder</string>
+    <plurals name="lib_teams_members_count">
+        <item quantity="one">%1$d Mitglied</item>
+        <item quantity="other">%1$d Mitglieder</item>
+    </plurals>
     <string name="lib_teams_share_host">Host teilen</string>
     <string name="lib_teams_share_snippet">Snippet teilen</string>
     <string name="lib_teams_share_host_title">Host mit Team teilen</string>
@@ -284,7 +287,10 @@
     <!-- Teams screen: header, member table, summary cards (see TeamsView) -->
     <string name="lib_teams_header_title">Team</string>
     <!-- %1$s — team name, %2$d — member count -->
-    <string name="lib_teams_header_subtitle">%1$s · %2$d Mitglieder · geteilter Tresor</string>
+    <plurals name="lib_teams_header_subtitle">
+        <item quantity="one">%1$s · %2$d Mitglied · geteilter Tresor</item>
+        <item quantity="other">%1$s · %2$d Mitglieder · geteilter Tresor</item>
+    </plurals>
     <string name="lib_teams_col_member">Mitglied</string>
     <string name="lib_teams_col_role">Rolle</string>
     <string name="lib_teams_col_last_seen">Zuletzt gesehen</string>
@@ -319,7 +325,6 @@
     <string name="lib_teams_share_runbook">Runbook teilen</string>
     <string name="lib_teams_share_runbook_title">Runbook mit Team teilen</string>
     <string name="lib_teams_shared_runbooks_count">Geteilte Runbooks · %1$d</string>
-    <string name="lib_teams_runbook_steps">%1$d Schritte</string>
     <string name="lib_teams_record_runbook">Runbook</string>
     <string name="lib_teams_scope_access_unknown">Zugriffsliste nicht verfügbar — der Server hat nicht geantwortet</string>
 
