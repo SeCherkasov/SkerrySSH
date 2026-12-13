@@ -172,4 +172,5 @@
     <string name="term_jump_none">Keine weiteren Befehle</string>
     <string name="term_mark_select_prev">Ausgabe des vorherigen Befehls auswählen</string>
     <string name="term_mark_select_next">Ausgabe des nächsten Befehls auswählen</string>
+    <string name="term_input_rejected">Eingabe nicht gesendet. Befehl prüfen und in kleineren Teilen erneut senden.</string>
 </resources>

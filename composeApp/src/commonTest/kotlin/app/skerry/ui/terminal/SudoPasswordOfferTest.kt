@@ -43,6 +43,21 @@ class SudoPasswordOfferTest {
         scope.cancel()
     }
 
+    @Test
+    fun rejectedSudoAnswerDoesNotTriggerOtherPanesOrSubmitAnEmptyPassword() = runTest {
+        val session = FakeSudoSession()
+        val state = TerminalScreenState(session, backgroundScope, sudo = offer(), nowMillis = dwellingClock())
+        session.emit(prompt.encodeToByteArray())
+        testScheduler.runCurrent()
+        assertTrue(state.sudoOffer)
+        state.inputMirror = { _, _ -> error("Rejected answer was mirrored") }
+        state.sendBytes(ByteArray(INPUT_BACKLOG_BYTES - 1))
+        state.typeInput("\r")
+        testScheduler.runCurrent()
+        assertEquals(1L, state.rejectedInput)
+        assertEquals(INPUT_BACKLOG_BYTES - 1, session.text().single().length)
+    }
+
     /** Off by default: with no offer wired in, Enter is the byte the user pressed and nothing else. */
     @Test
     fun `without the setting Enter stays an Enter`() = runTest {

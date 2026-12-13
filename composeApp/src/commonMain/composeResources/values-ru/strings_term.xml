@@ -171,4 +171,5 @@
     <string name="term_jump_none">Команд больше нет</string>
     <string name="term_mark_select_prev">Выбрать вывод предыдущей команды</string>
     <string name="term_mark_select_next">Выбрать вывод следующей команды</string>
+    <string name="term_input_rejected">Ввод не отправлен. Проверьте команду и повторите ввод по частям.</string>
 </resources>

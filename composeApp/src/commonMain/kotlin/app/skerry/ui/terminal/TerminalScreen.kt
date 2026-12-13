@@ -139,6 +139,7 @@ import app.skerry.ui.generated.resources.term_read_selected_text_from_start
 import app.skerry.ui.generated.resources.term_open_path_in_files
 import app.skerry.ui.generated.resources.term_mark_select_next
 import app.skerry.ui.generated.resources.term_mark_select_prev
+import app.skerry.ui.generated.resources.term_input_rejected
 import app.skerry.ui.generated.resources.term_sudo_offer
 import app.skerry.ui.theme.Skerry
 
@@ -1723,7 +1724,26 @@ fun TerminalScreen(
               copySuccess = false
           }
       }
-      StatusAnnouncer(if (sudoOffer) sudoHint else
+      val rejected = state.rejectedInput
+      var dismissed by remember(state) { mutableStateOf(0L) }
+      LaunchedEffect(state, rejected) {
+          if (rejected != dismissed) {
+              delay(5000)
+              dismissed = rejected
+          }
+      }
+      val inputWarning = if (rejected != dismissed && !closed) stringResource(Res.string.term_input_rejected) else ""
+      if (inputWarning.isNotEmpty()) {
+          TerminalOverlayBanner(
+              icon = "warning",
+              text = inputWarning,
+              accent = Skerry.colors.amber,
+              background = Skerry.colors.bannerScrim,
+              modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
+              announced = true,
+          )
+      }
+      StatusAnnouncer(if (inputWarning.isNotEmpty()) inputWarning else if (sudoOffer) sudoHint else
           copyFailureAnnouncement.ifEmpty { copySuccessAnnouncement.ifEmpty { terminalAnnouncement } })
       if (sudoOffer) {
           TerminalOverlayBanner(
