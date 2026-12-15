@@ -29,7 +29,8 @@ exact `<version>`, `<major.minor>`, `latest`. The server is released separately 
 
 ```bash
 docker run -d --name skerry-sync \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
+  -e SKERRY_MAX_ACCOUNTS=1 \
   -e SKERRY_JWT_SECRET="$(openssl rand -base64 48)" \
   -e SKERRY_ADMIN_TOKEN="$(openssl rand -hex 16)" \
   -v skerry-data:/data \
@@ -47,6 +48,8 @@ export SKERRY_JWT_SECRET="$(openssl rand -base64 48)"
 export SKERRY_ADMIN_TOKEN="$(openssl rand -hex 16)"
 docker compose up -d --build
 ```
+
+Compose now allows one account by default. Register the owner on loopback, set `SKERRY_REGISTRATION=closed` and recreate the service before exposing it. Existing accounts keep access. On upgrade set `SKERRY_MAX_ACCOUNTS` explicitly for multi-user signups (0 for unlimited).
 
 Either way the server comes up on `http://localhost:8080`. Data lives in the `skerry-data`
 volume (SQLite). To switch to PostgreSQL, uncomment the `db` service and the postgres

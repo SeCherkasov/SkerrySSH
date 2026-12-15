@@ -26,7 +26,8 @@
 
 ```bash
 docker run -d --name skerry-sync \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
+  -e SKERRY_MAX_ACCOUNTS=1 \
   -e SKERRY_JWT_SECRET="$(openssl rand -base64 48)" \
   -e SKERRY_ADMIN_TOKEN="$(openssl rand -hex 16)" \
   -v skerry-data:/data \
@@ -44,6 +45,8 @@ export SKERRY_JWT_SECRET="$(openssl rand -base64 48)"
 export SKERRY_ADMIN_TOKEN="$(openssl rand -hex 16)"
 docker compose up -d --build
 ```
+
+Compose 默认只允许一个账户。请在本机注册所有者，将 `SKERRY_REGISTRATION=closed` 并重新创建服务后再对外开放。已有账户可继续登录。升级时如需多人注册，请显式设置 `SKERRY_MAX_ACCOUNTS`（0 表示不限）。
 
 两种方式都会让服务器起在 `http://localhost:8080`。数据放在 `skerry-data` 卷里（SQLite）。
 要换成 PostgreSQL，取消 `docker-compose.yml` 中 `db` 服务和 postgres 变量的注释。

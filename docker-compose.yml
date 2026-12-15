@@ -25,6 +25,9 @@ services:
     environment:
       SKERRY_DB_URL: jdbc:sqlite:/data/skerry-sync.db
       SKERRY_JWT_SECRET: ${SKERRY_JWT_SECRET:?Set a stable random JWT secret}
+      # Bootstrap on loopback. Close registration before publishing through a reverse proxy.
+      SKERRY_REGISTRATION: ${SKERRY_REGISTRATION:-open}
+      SKERRY_MAX_ACCOUNTS: "${SKERRY_MAX_ACCOUNTS:-1}"
       SKERRY_ADMIN_TOKEN: ${SKERRY_ADMIN_TOKEN:-}
       # --- Prometheus /metrics (optional) ---
       # Off by default. `token` requires SKERRY_METRICS_TOKEN and is what a scraper should use;
