@@ -53,6 +53,8 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6
+        with:
+          dependency-graph: ${{ github.event_name == 'push' && 'generate-and-upload' || 'disabled' }}
 
       - name: Install test tools
         # ffmpeg: the desktop H.264 decoder is an ffmpeg process, and the flags it drives one with
@@ -80,3 +82,15 @@ jobs:
             **/build/reports/detekt/
             .git/skerry-harness-v2/logs/
           retention-days: 7
+
+  submit-dependencies:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6
+        with:
+          dependency-graph: download-and-submit
