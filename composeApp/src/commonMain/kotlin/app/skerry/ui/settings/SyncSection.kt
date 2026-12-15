@@ -43,6 +43,7 @@ import app.skerry.ui.generated.resources.settings_device_sub_other
 import app.skerry.ui.generated.resources.settings_devices_load_failed
 import app.skerry.ui.generated.resources.settings_disconnect
 import app.skerry.ui.generated.resources.settings_hosts_groups
+import app.skerry.ui.generated.resources.sync_retention_hint
 import app.skerry.ui.generated.resources.settings_link_device
 import app.skerry.ui.generated.resources.settings_linked_devices
 import app.skerry.ui.generated.resources.settings_loading_devices
@@ -160,7 +161,7 @@ private fun WhatSyncsToggles(sync: app.skerry.ui.sync.SyncCoordinator) {
     LaunchedEffect(Unit) { sync.refreshSyncSettings() } // vault is already open on the settings screen
     // onToggle reads the current value from the flow, not the composition snapshot: otherwise a fast
     // second tap (on the other toggle) before recomposition would revert the first (stale-closure write-write).
-    SettingToggleRow(stringResource(Res.string.settings_hosts_groups), "", on = settings.syncHosts, onToggle = {
+    SettingToggleRow(stringResource(Res.string.settings_hosts_groups), stringResource(Res.string.sync_retention_hint), on = settings.syncHosts, onToggle = {
         val current = sync.syncSettings.value
         sync.setSyncSettings(current.copy(syncHosts = !current.syncHosts))
     })

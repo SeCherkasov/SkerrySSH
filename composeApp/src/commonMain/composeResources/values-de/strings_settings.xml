@@ -278,14 +278,14 @@
     <string name="settings_trash_subtitle">Gelöschte Hosts, Zugangsdaten, Snippets und Tunnel.</string>
     <string name="settings_trash_title">Papierkorb</string>
     <string name="settings_trash_empty">Der Papierkorb ist leer</string>
-    <string name="settings_trash_empty_hint">Gelöschte Hosts, Zugangsdaten, Snippets und Tunnel landen hier und werden nach 30 Tagen endgültig entfernt.</string>
+    <string name="settings_trash_empty_hint">Beim Öffnen des Tresors entfernt Skerry nach 30 Tagen Einträge aus dem verschlüsselten Papierkorb. Sicherungen können Kopien enthalten.</string>
     <string name="settings_trash_restore">Wiederherstellen</string>
     <string name="settings_trash_forget">Endgültig löschen</string>
     <string name="settings_trash_empty_all">Papierkorb leeren</string>
     <string name="settings_trash_days_left">%1$d d übrig</string>
     <string name="settings_trash_gone">Dieses Element ist nicht mehr im Papierkorb</string>
-    <string name="settings_trash_confirm_forget">„%1$s“ endgültig löschen? Das lässt sich nicht rückgängig machen.</string>
-    <string name="settings_trash_confirm_empty">Papierkorb leeren? Alles darin wird endgültig gelöscht.</string>
+    <string name="settings_trash_confirm_forget">„%1$s“ endgültig löschen? Das lässt sich nicht rückgängig machen. Sicherungen und Offlinekopien können bleiben. Widerrufe offengelegte Zugangsdaten beim Anbieter.</string>
+    <string name="settings_trash_confirm_empty">Papierkorb leeren? Alles darin wird endgültig gelöscht. Sicherungen und Offlinekopien können bleiben. Widerrufe offengelegte Zugangsdaten beim Anbieter.</string>
     <string name="settings_trash_kind_host">Host</string>
     <string name="settings_trash_kind_credential">Zugangsdaten</string>
     <string name="settings_trash_kind_snippet">Snippet</string>

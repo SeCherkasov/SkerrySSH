@@ -1,7 +1,7 @@
 <resources>
     <string name="config_title">TOML kitaplığı</string>
     <string name="config_hint">Kişisel sunucular, gruplar, tüneller, kod parçaları ve çalıştırma kitapları altı dosyada taşınır. Kimlik bilgileri kasada kalır.</string>
-    <string name="config_plain">Komutlar, notlar ve adresler düz metin olarak kaydedilir. Önce gizli bilgi içermediklerini kontrol edin. Önceki aktarım dosyalarının bulunmadığı güvenilir bir klasör seçin.</string>
+    <string name="config_plain">Komutlar, notlar ve adresler düz metin olarak kaydedilir. Önce gizli bilgi içermediklerini kontrol edin. Önceki aktarım dosyalarının bulunmadığı güvenilir bir klasör seçin. Asıl kayıtlar silinse bile dışa aktarılan dosyalar kalır.</string>
     <string name="config_folder">Dışa aktarma klasörünü seç</string>
     <string name="config_export">Dışa aktar</string>
     <string name="config_import">İçe aktar</string>

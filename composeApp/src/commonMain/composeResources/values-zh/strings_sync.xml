@@ -159,4 +159,5 @@
     <string name="web_access_remove_title">停用网页访问？</string>
     <string name="web_access_remove_body">当前已登录的浏览器会话将被登出。重新设置密码即可再次开放该页面。</string>
     <string name="sync_fail_settings_unreadable">同步已暂停：无法读取同步选项。请重新设置“主机与分组”和“代码片段”以保存两项选择。</string>
+    <string name="sync_retention_hint">关闭类别后，服务器上已有的副本仍会保留。</string>
 </resources>

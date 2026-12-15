@@ -274,14 +274,14 @@
     <string name="settings_trash_subtitle">Silinen sunucular, kimlik bilgileri, kod parçacıkları ve tüneller.</string>
     <string name="settings_trash_title">Çöp kutusu</string>
     <string name="settings_trash_empty">Çöp kutusu boş</string>
-    <string name="settings_trash_empty_hint">Silinen sunucular, kimlik bilgileri, kod parçacıkları ve tüneller buraya gelir ve 30 gün sonra kalıcı olarak kaldırılır.</string>
+    <string name="settings_trash_empty_hint">Kasa açıldığında Skerry şifreli çöp kutusundaki 30 günü geçen kayıtları siler. Yedeklerde kopyalar kalabilir.</string>
     <string name="settings_trash_restore">Geri yükle</string>
     <string name="settings_trash_forget">Kalıcı olarak sil</string>
     <string name="settings_trash_empty_all">Çöp kutusunu boşalt</string>
     <string name="settings_trash_days_left">%1$d gün kaldı</string>
     <string name="settings_trash_gone">Bu öğe artık çöp kutusunda değil</string>
-    <string name="settings_trash_confirm_forget">“%1$s” kalıcı olarak silinsin mi? Bu işlem geri alınamaz.</string>
-    <string name="settings_trash_confirm_empty">Çöp kutusu boşaltılsın mı? İçindeki her şey kalıcı olarak silinir.</string>
+    <string name="settings_trash_confirm_forget">“%1$s” kalıcı olarak silinsin mi? Bu işlem geri alınamaz. Yedekler ve çevrimdışı kopyalar kalabilir. Açığa çıkan kimlik bilgilerini kaynağında iptal edin.</string>
+    <string name="settings_trash_confirm_empty">Çöp kutusu boşaltılsın mı? İçindeki her şey kalıcı olarak silinir. Yedekler ve çevrimdışı kopyalar kalabilir. Açığa çıkan kimlik bilgilerini kaynağında iptal edin.</string>
     <string name="settings_trash_kind_host">Sunucu</string>
     <string name="settings_trash_kind_credential">Kimlik bilgisi</string>
     <string name="settings_trash_kind_snippet">Kod parçacığı</string>

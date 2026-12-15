@@ -278,14 +278,14 @@
     <string name="settings_trash_subtitle">Deleted hosts, credentials, snippets and tunnels.</string>
     <string name="settings_trash_title">Trash</string>
     <string name="settings_trash_empty">The trash is empty</string>
-    <string name="settings_trash_empty_hint">Deleted hosts, credentials, snippets and tunnels land here and are removed for good after 30 days.</string>
+    <string name="settings_trash_empty_hint">Skerry cleans up encrypted trash after 30 days when you open the vault. Backups may keep copies.</string>
     <string name="settings_trash_restore">Restore</string>
     <string name="settings_trash_forget">Delete forever</string>
     <string name="settings_trash_empty_all">Empty trash</string>
     <string name="settings_trash_days_left">%1$d d left</string>
     <string name="settings_trash_gone">This item is no longer in the trash</string>
-    <string name="settings_trash_confirm_forget">Delete “%1$s” for good? This can't be undone.</string>
-    <string name="settings_trash_confirm_empty">Empty the trash? Everything in it is deleted for good.</string>
+    <string name="settings_trash_confirm_forget">Delete “%1$s” for good? This can't be undone. Backups and offline copies may remain. Revoke exposed credentials at the source.</string>
+    <string name="settings_trash_confirm_empty">Empty the trash? Everything in it is deleted for good. Backups and offline copies may remain. Revoke exposed credentials at the source.</string>
     <string name="settings_trash_kind_host">Host</string>
     <string name="settings_trash_kind_credential">Credential</string>
     <string name="settings_trash_kind_snippet">Snippet</string>

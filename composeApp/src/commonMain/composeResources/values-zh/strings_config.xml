@@ -1,7 +1,7 @@
 <resources>
     <string name="config_title">TOML 配置库</string>
     <string name="config_hint">用六个文件传输个人主机、分组、隧道、代码片段和运行手册。凭据保留在保险库中。</string>
-    <string name="config_plain">命令、备注及地址将以明文保存。请先检查是否包含机密信息，并选择没有旧配置文件的可信文件夹。</string>
+    <string name="config_plain">命令、备注及地址将以明文保存。请先检查是否包含机密信息，并选择没有旧配置文件的可信文件夹。 删除原记录不会删除导出的文件。</string>
     <string name="config_folder">选择导出文件夹</string>
     <string name="config_export">导出</string>
     <string name="config_import">导入</string>

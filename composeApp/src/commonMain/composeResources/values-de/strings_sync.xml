@@ -160,4 +160,5 @@
     <string name="web_access_remove_title">Web-Zugriff deaktivieren?</string>
     <string name="web_access_remove_body">Ein aktuell angemeldeter Browser wird abgemeldet. Ein erneutes Festlegen eines Passworts öffnet die Seite wieder.</string>
     <string name="sync_fail_settings_unreadable">Synchronisierung pausiert: Die Auswahl ist nicht lesbar. Legen Sie „Hosts und Gruppen“ und „Snippets“ erneut fest, um beide Einstellungen zu speichern.</string>
+    <string name="sync_retention_hint">Beim Abschalten bleiben vorhandene Kopien auf dem Server.</string>
 </resources>

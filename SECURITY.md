@@ -72,6 +72,14 @@ If the server sits behind a reverse proxy, set `SKERRY_TRUSTED_PROXIES` to the p
 per-IP rate limits key on the real client address (from `X-Forwarded-For`) instead of the
 proxy's — see `server/.env.example`.
 
+## Data retention
+
+Disabling a sync category stops transfers and leaves prior copies in place.
+Encrypted trash expires after 30 days, with cleanup when the vault opens.
+Deletion markers, offline copies and backups have separate lifetimes. TOML exports
+are plaintext and must be removed separately. The local security log keeps up to
+50 events in plaintext. Revoke exposed credentials at their source.
+
 ## Threat model
 
 Skerry is designed to protect against:
