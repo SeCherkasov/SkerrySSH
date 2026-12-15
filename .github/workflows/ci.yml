@@ -58,6 +58,8 @@ jobs:
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6
         with:
           dependency-graph: ${{ github.event_name == 'push' && 'generate-and-upload' || 'disabled' }}
+          # Gradle rewrites this report during the gate. Keep it with ignored build outputs.
+          dependency-graph-report-dir: build/dependency-graph-reports
 
       - name: Install test tools
         # ffmpeg: the desktop H.264 decoder is an ffmpeg process, and the flags it drives one with
@@ -97,3 +99,5 @@ jobs:
       - uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6
         with:
           dependency-graph: download-and-submit
+          # The artifact preserves its path relative to the workspace.
+          dependency-graph-report-dir: build/dependency-graph-reports
