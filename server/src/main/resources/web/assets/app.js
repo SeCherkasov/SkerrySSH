@@ -493,7 +493,7 @@ function render() {
   applyI18n(zone === "operator" ? "title.operator" : zone === "account" ? "title.account" : "title.public");
 }
 
-setSignedOutHandler(() => render());
+setSignedOutHandler(() => navigate(location.pathname));
 el("home").addEventListener("click", () => navigate("/"));
 document.querySelectorAll("[data-lang]").forEach(b => b.addEventListener("click", () => setLang(b.dataset.lang, render)));
 window.addEventListener("popstate", () => {

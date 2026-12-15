@@ -23,6 +23,9 @@ jobs:
       - name: Harness self-tests
         run: python3 tools/harness/selftest.py
 
+      - name: Web session regressions
+        run: node --test server/src/test/js/web-session.test.cjs
+
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
