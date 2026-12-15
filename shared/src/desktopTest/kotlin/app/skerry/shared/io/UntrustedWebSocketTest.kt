@@ -85,6 +85,20 @@ class UntrustedWebSocketTest {
     }
 
     @Test
+    fun `plaintext loopback sockets bypass the platform proxy`() {
+        val proxy = object : ProxySelector() {
+            override fun select(uri: URI?): List<Proxy> = error("loopback tokens must not reach a proxy")
+            override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) = Unit
+        }
+        HostilePeer.frameFlood(first = "1", opcode = TEXT, frameBytes = 16, count = 0).use { peer ->
+            val first = runBlocking {
+                withTimeout(5_000) { open(peer.wsUrl, proxies = proxy) { (incoming.receive() as Frame.Text).readText() } }
+            }
+            assertEquals("1", first)
+        }
+    }
+
+    @Test
     fun `a refused upgrade reaches the share client as the status it was`() {
         HostilePeer { input, output ->
             HostilePeer.readHead(input)
@@ -190,19 +204,23 @@ class UntrustedWebSocketTest {
 
     @Test
     fun `an HTTP proxy is tunnelled through with CONNECT`() {
+        val (server, certificate) = RdpTestCertificates.serverWithCertificate(commonName = "sync.example", dnsNames = listOf("sync.example"))
         val connect = CompletableDeferred<String>()
         HostilePeer { input, output ->
             connect.complete(HostilePeer.readHead(input))
             output.write("HTTP/1.1 200 Connection established\r\n\r\n".encodeToByteArray())
             output.flush()
             // The tunnel is up: from here the proxy peer plays the server.
-            output.write(HostilePeer.upgradeAnswer(HostilePeer.readHead(input)) + HostilePeer.frame(TEXT, "1".encodeToByteArray()))
-            output.flush()
-            while (input.read() != -1) Unit
+            val tls = server.socketFactory.createSocket(accepted, null, true) as javax.net.ssl.SSLSocket
+            tls.useClientMode = false
+            val tlsIn = tls.inputStream.buffered()
+            tls.outputStream.write(HostilePeer.upgradeAnswer(HostilePeer.readHead(tlsIn)) + HostilePeer.frame(TEXT, "1".encodeToByteArray()))
+            tls.outputStream.flush()
+            while (tlsIn.read() != -1) Unit
         }.use { proxy ->
             val first = runBlocking {
                 withTimeout(5_000) {
-                    open("ws://sync.example:8443/sync", proxies = proxyAt(proxy.port)) { (incoming.receive() as Frame.Text).readText() }
+                    open("wss://sync.example:8443/sync", tls = trusting(certificate), proxies = proxyAt(proxy.port)) { (incoming.receive() as Frame.Text).readText() }
                 }
             }
             assertEquals("1", first)
@@ -218,7 +236,7 @@ class UntrustedWebSocketTest {
             output.flush()
         }.use { proxy ->
             val failure = runBlocking {
-                runCatching { withTimeout(5_000) { open("ws://sync.example/sync", proxies = proxyAt(proxy.port)) {} } }
+                runCatching { withTimeout(5_000) { open("wss://sync.example/sync", proxies = proxyAt(proxy.port)) {} } }
             }.exceptionOrNull()
             assertTrue(failure is IOException && "407" in failure.message.orEmpty(), "got $failure")
         }
@@ -234,7 +252,7 @@ class UntrustedWebSocketTest {
             while (input.read() != -1) Unit
         }.use { proxy ->
             val failure = runBlocking {
-                runCatching { withTimeout(5_000) { open("ws://sync.example/sync", proxies = proxyAt(proxy.port)) {} } }
+                runCatching { withTimeout(5_000) { open("wss://sync.example/sync", proxies = proxyAt(proxy.port)) {} } }
             }.exceptionOrNull()
             assertTrue(failure is IOException && "ahead of the tunnel" in failure.message.orEmpty(), "got $failure")
         }
@@ -321,6 +339,7 @@ class UntrustedWebSocketTest {
 
     @Test
     fun `a SOCKS proxy is handed the host name to resolve`() {
+        val (server, certificate) = RdpTestCertificates.serverWithCertificate(commonName = "sync.example", dnsNames = listOf("sync.example"))
         val requested = CompletableDeferred<String>()
         HostilePeer { input, output ->
             val data = java.io.DataInputStream(input)
@@ -332,16 +351,20 @@ class UntrustedWebSocketTest {
             val host = if (type == 3) String(ByteArray(data.readUnsignedByte()).also { data.readFully(it) }) else "type $type"
             requested.complete("$host:${data.readUnsignedShort()}")
             output.write(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0))
-            output.write(HostilePeer.upgradeAnswer(HostilePeer.readHead(input)) + HostilePeer.frame(TEXT, "1".encodeToByteArray()))
             output.flush()
-            while (input.read() != -1) Unit
+            val tls = server.socketFactory.createSocket(accepted, null, true) as javax.net.ssl.SSLSocket
+            tls.useClientMode = false
+            val tlsIn = tls.inputStream.buffered()
+            tls.outputStream.write(HostilePeer.upgradeAnswer(HostilePeer.readHead(tlsIn)) + HostilePeer.frame(TEXT, "1".encodeToByteArray()))
+            tls.outputStream.flush()
+            while (tlsIn.read() != -1) Unit
         }.use { proxy ->
             val socks = object : ProxySelector() {
                 override fun select(uri: URI?) = listOf(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", proxy.port)))
                 override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) = Unit
             }
             val first = runBlocking {
-                withTimeout(5_000) { open("ws://sync.example:8443/sync", proxies = socks) { (incoming.receive() as Frame.Text).readText() } }
+                withTimeout(5_000) { open("wss://sync.example:8443/sync", tls = trusting(certificate), proxies = socks) { (incoming.receive() as Frame.Text).readText() } }
             }
             assertEquals("1", first)
             assertEquals("sync.example:8443", runBlocking { requested.await() })

@@ -46,7 +46,7 @@
     <string name="sync_keep_connected">保持连接</string>
     <string name="sync_keep_connected_sub">重启后自动重新连接。</string>
     <string name="sync_keep_connected_sub_long">重启后自动重新连接 — 无需密码。</string>
-    <string name="sync_insecure_url_warning">明文 http:// — 传输中未加密。除非本地测试，否则请使用 https://。</string>
+    <string name="sync_insecure_url_warning">必须使用 HTTPS。仅允许对此设备的回环地址使用明文 HTTP。</string>
     <string name="sync_connect">连接</string>
     <string name="sync_zero_knowledge">零知识</string>
     <string name="sync_zero_knowledge_password">零知识 · 密码永不离开此设备</string>

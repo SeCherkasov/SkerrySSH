@@ -46,7 +46,7 @@
     <string name="sync_keep_connected">Angemeldet bleiben</string>
     <string name="sync_keep_connected_sub">Nach einem Neustart automatisch neu verbinden.</string>
     <string name="sync_keep_connected_sub_long">Nach einem Neustart automatisch neu verbinden — ohne Passwort.</string>
-    <string name="sync_insecure_url_warning">Pures http:// — unverschlüsselte Übertragung. Nutze https:// für alles außer lokale Tests.</string>
+    <string name="sync_insecure_url_warning">HTTPS ist erforderlich. Unverschlüsseltes HTTP ist nur für Loopback-Adressen auf diesem Gerät erlaubt.</string>
     <string name="sync_connect">Verbinden</string>
     <string name="sync_zero_knowledge">Zero-Knowledge</string>
     <string name="sync_zero_knowledge_password">Zero-Knowledge · Passwort verlässt dieses Gerät nie</string>

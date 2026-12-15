@@ -1,5 +1,6 @@
 package app.skerry.ui.sync
 
+import app.skerry.shared.io.ServiceTransportPolicy
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -55,23 +56,26 @@ class PairingPayload(
         /** Length of transferKey (AEAD key size for XChaCha20); checked in decode. */
         private const val TRANSFER_KEY_SIZE = 32
 
-        /**
-         * True when [raw] decodes to a pairing payload whose [serverUrl] is plain `http://`. Drives the
-         * insecure-transport warning on the pairing-join screen (the server address is baked into the QR,
-         * so unlike the sync form the user never types it and can't see the scheme otherwise). Returns
-         * false for anything that doesn't decode (the "malformed code" path handles that separately).
-         */
-        fun isInsecureServerUrl(raw: String): Boolean =
-            decode(raw)?.serverUrl?.startsWith("http://") == true
+        /** Inspect a QR without retaining its secret in Compose state, even for a rejected URL. */
+        internal fun previewServerUrl(raw: String): String? = parse(raw)?.let {
+            it.transferKey.fill(0)
+            it.serverUrl
+        }
 
-        /**
-         * Parses a string from a QR/manual entry. Returns null for anything not ours or
-         * malformed (unrelated QR, truncation, wrong prefix, non-base64); the caller shows
-         * "doesn't look like a pairing code" instead of crashing. Surrounding whitespace is
-         * trimmed (manual paste/camera newline).
-         */
-        @OptIn(ExperimentalEncodingApi::class)
+        /** Warn about plaintext even when the endpoint will be refused before claiming. */
+        fun isInsecureServerUrl(raw: String): Boolean =
+            previewServerUrl(raw)?.startsWith("http://", ignoreCase = true) == true
+
+        /** Only permitted endpoints can reach a pairing claim. */
         fun decode(raw: String): PairingPayload? {
+            val payload = parse(raw) ?: return null
+            if (ServiceTransportPolicy.allowsHttp(payload.serverUrl)) return payload
+            payload.transferKey.fill(0)
+            return null
+        }
+
+        @OptIn(ExperimentalEncodingApi::class)
+        private fun parse(raw: String): PairingPayload? {
             val parts = raw.trim().split(SEP)
             if (parts.size != 4 || parts[0] != PREFIX) return null
             val b64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
@@ -79,29 +83,12 @@ class PairingPayload(
                 val serverUrl = b64.decode(parts[1]).decodeToString()
                 val code = b64.decode(parts[2]).decodeToString()
                 val transferKey = b64.decode(parts[3])
-                // Structural validation happens before any network call: otherwise claimPairing
-                // would burn a one-time code on a truncated QR. A wrong key length or invalid URL
-                // scheme (a tampered QR) is a decode failure, not a burned code.
-                if (transferKey.size != TRANSFER_KEY_SIZE) return@runCatching null
-                if (!hasHttpHost(serverUrl)) return@runCatching null
+                if (transferKey.size != TRANSFER_KEY_SIZE || code.isBlank()) {
+                    transferKey.fill(0)
+                    return@runCatching null
+                }
                 PairingPayload(serverUrl, code, transferKey)
             }.getOrNull()
-        }
-
-        /**
-         * `http(s)://` followed by an authority that actually names a host. The scheme alone isn't
-         * enough: a truncation can leave a bare `https://`, which would sail through to
-         * [SyncCoordinator.claimPairing] and surface as an unactionable network error instead of
-         * "doesn't look like a pairing code". Userinfo and port are stripped before the check, so
-         * `https://:8443` and `https://user@` fail it too; an IPv6 literal keeps its bracket and passes.
-         */
-        private fun hasHttpHost(url: String): Boolean {
-            val authority = when {
-                url.startsWith("https://") -> url.removePrefix("https://")
-                url.startsWith("http://") -> url.removePrefix("http://")
-                else -> return false
-            }
-            return authority.substringBefore('/').substringAfterLast('@').substringBefore(':').isNotBlank()
         }
     }
 }

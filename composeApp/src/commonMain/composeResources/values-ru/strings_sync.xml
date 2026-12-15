@@ -46,7 +46,7 @@
     <string name="sync_keep_connected">Оставаться подключённым</string>
     <string name="sync_keep_connected_sub">Автоматически переподключаться после перезапуска.</string>
     <string name="sync_keep_connected_sub_long">Автоматически переподключаться после перезапуска — пароль не нужен.</string>
-    <string name="sync_insecure_url_warning">Обычный http:// — трафик не шифруется. Используйте https:// везде, кроме локальных тестов.</string>
+    <string name="sync_insecure_url_warning">Требуется HTTPS. Обычный HTTP разрешён только для loopback-адреса на этом устройстве.</string>
     <string name="sync_connect">Подключить</string>
     <string name="sync_zero_knowledge">Zero-knowledge</string>
     <string name="sync_zero_knowledge_password">Zero-knowledge · пароль не покидает это устройство</string>

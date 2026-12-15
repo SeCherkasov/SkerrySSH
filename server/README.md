@@ -369,10 +369,7 @@ server {
 Bind the server to loopback (`SKERRY_HOST=127.0.0.1`) so port 8080 isn't reachable around the
 proxy.
 
-> **Self-hosting on a trusted LAN without TLS** is an acceptable, deliberate choice: the
-> traffic is E2E-encrypted and the metadata stays inside the LAN. The Android client allows
-> cleartext (`network_security_config.xml`). The moment the host becomes reachable from
-> outside — add TLS.
+> Clients require HTTPS even on a LAN. Use HTTP only on loopback. Restrict operator access to a private administration network.
 
 ## Tests
 

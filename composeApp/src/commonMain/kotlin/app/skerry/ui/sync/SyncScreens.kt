@@ -52,6 +52,7 @@ import app.skerry.ui.design.fieldFocus
 import app.skerry.ui.design.fieldName
 import app.skerry.ui.design.rememberFieldDraft
 import app.skerry.ui.design.Txt
+import app.skerry.shared.io.ServiceTransportPolicy
 import app.skerry.ui.generated.resources.Res
 import app.skerry.ui.generated.resources.sync_back
 import app.skerry.ui.generated.resources.sync_connect
@@ -332,7 +333,7 @@ internal fun SyncSetupBody(
         subtitle = stringResource(Res.string.sync_keep_connected_sub),
     ) { keepConnected = it }
 
-    // http:// is allowed (local test/LAN without a TLS proxy) but defenseless against MITM — warn explicitly.
+    // Plaintext is accepted only for loopback development endpoints; explain the TLS requirement.
     if (form.isInsecureUrl) {
         Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Sym("warning", size = 14.sp, color = Skerry.colors.sunset)
@@ -444,7 +445,9 @@ private fun SyncJoinBody(sync: SyncCoordinator, errorMessage: String?) {
     // The password creates a new vault and is unrecoverable — require confirmation (like the normal
     // creation form), else a typo would lock the device while the one-time code has already burned.
     val passwordsMatch = password == confirm
-    val canSubmit = code.isNotBlank() && password.length >= MIN_MASTER_PASSWORD_LENGTH && passwordsMatch
+    val endpoint = remember(code) { PairingPayload.previewServerUrl(code) }
+    val canSubmit = code.isNotBlank() && password.length >= MIN_MASTER_PASSWORD_LENGTH && passwordsMatch &&
+        (endpoint == null || ServiceTransportPolicy.allowsHttp(endpoint))
 
     SyncFormField(stringResource(Res.string.sync_field_pairing_code)) {
         SyncTextField(code, stringResource(Res.string.sync_placeholder_pairing_code), KeyboardType.Text, icon = "qr_code") { code = it }
@@ -452,12 +455,7 @@ private fun SyncJoinBody(sync: SyncCoordinator, errorMessage: String?) {
     if (qrScannerAvailable) {
         GhostButton(stringResource(Res.string.sync_scan_qr), onClick = { showScanner = true }, icon = "photo_camera", modifier = Modifier.padding(top = 10.dp))
     }
-    // The server URL is inside the pairing code, not typed here — warn when it decodes to http://
-    // (same MITM exposure as the sync form's insecure-URL warning), so a QR pointing at a cleartext
-    // server isn't accepted blind. Decode is memoized on `code` so a keystroke in the password/confirm
-    // fields (which recompose this body) doesn't re-run it on the unchanged code.
-    val codeIsInsecure = remember(code) { PairingPayload.isInsecureServerUrl(code) }
-    if (codeIsInsecure) {
+    if (endpoint?.startsWith("http://", ignoreCase = true) == true) {
         Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Sym("warning", size = 14.sp, color = Skerry.colors.sunset)
             Txt(stringResource(Res.string.sync_insecure_url_warning), color = Skerry.colors.sunset, size = 11.5.sp, lineHeight = 15.sp)

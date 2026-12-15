@@ -9,23 +9,24 @@ import kotlin.test.assertTrue
 class PairingPayloadTest {
 
     @Test
-    fun `pairing warns on loopback HTTP but rejects unsupported scheme spelling`() {
+    fun `pairing accepts explicit loopback HTTP including scheme casing`() {
         listOf("http://localhost/base", "http://127.0.0.1:8080/base", "http://[::1]/base").forEach { url ->
             val payload = PairingPayload(url, "code", ByteArray(32) { 1 })
             assertEquals(payload, PairingPayload.decode(payload.encode()), url)
             assertTrue(PairingPayload.isInsecureServerUrl(payload.encode()), url)
         }
-        // Pairing deliberately validates before any claim; unsupported casing is not accepted.
+        // Scheme casing does not change the transport or loopback exception.
         listOf("HTTP://localhost/base", "HTTPS://localhost/base").forEach { url ->
             val raw = PairingPayload(url, "code", ByteArray(32) { 1 }).encode()
-            assertNull(PairingPayload.decode(raw), url)
-            assertFalse(PairingPayload.isInsecureServerUrl(raw), url)
+            assertEquals(url, PairingPayload.decode(raw)?.serverUrl)
+            assertEquals(url.startsWith("HTTP:"), PairingPayload.isInsecureServerUrl(raw), url)
         }
     }
 
     @Test
-    fun `flags an http server url as insecure`() {
+    fun `rejects remote HTTP before a pairing claim`() {
         val http = PairingPayload("http://192.168.1.5:8080", "code", ByteArray(32) { 1 }).encode()
+        assertNull(PairingPayload.decode(http))
         assertTrue(PairingPayload.isInsecureServerUrl(http))
     }
 
@@ -98,9 +99,8 @@ class PairingPayloadTest {
         listOf(
             "https://sync.example.com",
             "https://sync.example.com:8443/base",
-            "http://192.168.1.5:8080",
+            "https://192.168.1.5:8080",
             "https://[::1]:8443",
-            "https://user@sync.example.com",
         ).forEach { url ->
             val payload = PairingPayload(url, "code", ByteArray(32) { 1 })
             assertEquals(payload, PairingPayload.decode(payload.encode()), url)

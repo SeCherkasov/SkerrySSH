@@ -153,7 +153,7 @@ Linux、Windows、macOS 和 Android 正在积极开发。iOS/iPadOS 支持已暂
 - **设备与团队：** 二维码配对，以及端到端加密共享主机、命令片段和操作手册。
 
 部署、TLS 和备份请参阅 [同步服务器指南](server/README.zh.md)。
-在不可信网络上使用 HTTPS；服务器需要 TLS 反向代理。
+请通过 TLS 反向代理使用 HTTPS。只有本机回环地址可使用 HTTP。
 
 **密码学实现尚未经过独立审计。** 限制和私密漏洞报告方式见
 [安全策略与威胁模型](SECURITY.md)。

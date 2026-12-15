@@ -40,7 +40,7 @@
     <string name="sync_keep_connected">Bağlı kal</string>
     <string name="sync_keep_connected_sub">Yeniden başlatmadan sonra otomatik olarak yeniden bağlan.</string>
     <string name="sync_keep_connected_sub_long">Yeniden başlatmadan sonra otomatik olarak yeniden bağlan — şifre gerekmez.</string>
-    <string name="sync_insecure_url_warning">Düz http:// — aktarım sırasında şifrelenmez. Yerel test dışında her şey için https:// kullanın.</string>
+    <string name="sync_insecure_url_warning">HTTPS gereklidir. Düz HTTP yalnızca bu cihazdaki geri döngü adresleri için kullanılabilir.</string>
     <string name="sync_connect">Bağlan</string>
     <string name="sync_zero_knowledge">Sıfır bilgi</string>
     <string name="sync_zero_knowledge_password">Sıfır bilgi · şifre bu cihazdan hiç çıkmaz</string>

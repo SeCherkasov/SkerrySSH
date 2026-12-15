@@ -88,6 +88,7 @@ internal suspend fun <T> untrustedWebSocket(
     network: WebSocketNetwork,
     block: suspend DefaultWebSocketSession.() -> T,
 ): T {
+    require(ServiceTransportPolicy.allowsWebSocket(url)) { "WSS is required outside loopback endpoints" }
     val target = WebSocketTarget.parse(url)
     require(bearerToken.isHeaderSafe()) { "bearer token is not a valid header value" }
     val upgraded = handshake(target, bearerToken, limits, network)
@@ -181,7 +182,8 @@ private suspend fun handshake(
     network: WebSocketNetwork,
 ): Upgraded = coroutineScope {
     val deadline = Deadline(limits.handshakeTimeoutMillis)
-    val proxy = network.proxies.proxyFor(target)
+    // Cleartext is loopback-only: never tunnel its bearer token through a network proxy.
+    val proxy = if (target.secure) network.proxies.proxyFor(target) else Proxy.NO_PROXY
     val tcp = if (proxy.type() == Proxy.Type.SOCKS) Socket(proxy) else Socket()
     val handedOff = AtomicBoolean(false)
     val expired = AtomicBoolean(false)

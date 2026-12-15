@@ -6,6 +6,11 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.engine.okhttp.OkHttpConfig
 import io.ktor.client.plugins.HttpTimeout
 import okhttp3.Protocol
+import java.io.IOException
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 
 /** Whole-call bound for a request/response exchange: what CIO applied by default, kept on the new engine. */
 const val UNTRUSTED_REQUEST_TIMEOUT_MS = 15_000L
@@ -37,6 +42,9 @@ fun untrustedHttpClient(
         config {
             protocols(listOf(Protocol.HTTP_1_1))
             retryOnConnectionFailure(false)
+            followRedirects(false)
+            followSslRedirects(false)
+            proxySelector(LoopbackDirectProxySelector(ProxySelector.getDefault()))
         }
     }
     install(HttpTimeout) {
@@ -46,5 +54,20 @@ fun untrustedHttpClient(
         // (an AI endpoint thinking) must not fail sooner than it used to.
         socketTimeoutMillis = UNTRUSTED_REQUEST_TIMEOUT_MS
     }
+    install(ServiceTransportGuard)
     block()
+}
+
+/** Plaintext loopback credentials must stay on this device even when the OS configures a proxy. */
+internal class LoopbackDirectProxySelector(private val delegate: ProxySelector?) : ProxySelector() {
+    override fun select(uri: URI): List<Proxy> =
+        if (uri.scheme.equals("http", ignoreCase = true) && ServiceTransportPolicy.allowsHttp(uri.toString())) {
+            listOf(Proxy.NO_PROXY)
+        } else {
+            delegate?.select(uri) ?: listOf(Proxy.NO_PROXY)
+        }
+
+    override fun connectFailed(uri: URI?, address: SocketAddress?, failure: IOException?) {
+        delegate?.connectFailed(uri, address, failure)
+    }
 }

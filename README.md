@@ -153,7 +153,7 @@ Linux, Windows, macOS and Android are actively developed. iOS/iPadOS is deferred
 - **Device and team access:** QR-code pairing and end-to-end encrypted sharing of hosts, snippets and runbooks.
 
 Deployment, TLS and backups are covered in the [sync server guide](server/README.md).
-Use HTTPS over untrusted networks; the server needs a TLS reverse proxy.
+Use HTTPS through a TLS reverse proxy. Plain HTTP is limited to loopback on the same device.
 
 **The cryptography has not been independently audited.** See the
 [security policy and threat model](SECURITY.md) for limitations and private vulnerability reporting.

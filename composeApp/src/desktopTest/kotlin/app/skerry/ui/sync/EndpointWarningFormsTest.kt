@@ -82,8 +82,7 @@ class EndpointWarningFormsTest {
                 "http://localhost/base" to true,
                 "http://127.0.0.1:8080/base" to true,
                 "http://[::1]/base" to true,
-                // Unsupported spelling is rejected before a claim, rather than silently accepted.
-                "HTTP://localhost/base" to false,
+                "HTTP://localhost/base" to true,
             ).forEach { (endpoint, warns) ->
                 val qrPayload = PairingPayload(endpoint, "synthetic-code", ByteArray(32) { 1 }).encode()
                 onField(Res.string.sync_field_pairing_code).performTextReplacement(qrPayload)

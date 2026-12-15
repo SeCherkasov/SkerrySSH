@@ -19,8 +19,6 @@ services:
       dockerfile: server/Dockerfile
     ports:
       # Loopback-only by default: a TLS reverse proxy on the host publishes it.
-      # For direct LAN sync without TLS (accepted, E2E-encrypted payload), change
-      # this to "8080:8080" — but read the http:// warning in SECURITY.md first.
       - "127.0.0.1:8080:8080"
     environment:
       SKERRY_DB_URL: jdbc:sqlite:/data/skerry-sync.db

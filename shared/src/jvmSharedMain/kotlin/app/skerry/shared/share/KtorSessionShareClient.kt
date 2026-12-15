@@ -1,5 +1,7 @@
 package app.skerry.shared.share
 
+import app.skerry.shared.io.ServiceTransportPolicy
+import app.skerry.shared.io.forCredentialService
 import app.skerry.shared.io.untrustedWebSocket
 import app.skerry.shared.sync.KtorSyncClient
 import app.skerry.shared.sync.SyncException
@@ -37,8 +39,10 @@ import java.util.Base64
  */
 class KtorSessionShareClient(
     private val serverUrl: String,
-    private val http: HttpClient,
+    http: HttpClient,
 ) : SessionShareClient {
+
+    private val http = http.forCredentialService()
 
     override suspend fun listShares(session: SyncSession, teamId: String): List<SharedSessionInfo> {
         val resp = request { http.get("$serverUrl/teams/${teamId.encodeURLPathPart()}/shares") { bearerAuth(session.accessToken) } }
@@ -96,6 +100,7 @@ class KtorSessionShareClient(
     private fun HttpStatusCode.isSuccess() = value in 200..299
 
     private suspend fun request(call: suspend () -> HttpResponse): HttpResponse = try {
+        require(ServiceTransportPolicy.allowsHttp(serverUrl)) { "HTTPS is required outside loopback endpoints" }
         call()
     } catch (e: CancellationException) {
         throw e

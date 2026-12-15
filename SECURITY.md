@@ -54,9 +54,9 @@ What is and isn't protected without TLS:
   man-in-the-middle can steal a session token. The admin token also crosses the wire in the
   clear on the admin endpoints.
 
-Direct LAN sync over `http://` (no proxy) is a supported, deliberate mode for a home network
-you trust — the Vaultwarden model — but the clients still warn on an `http://` URL. Use
-`https://` for anything reachable from an untrusted network.
+Clients require HTTPS and WSS for sync, sharing and AI providers outside loopback,
+including saved connections. Use the final endpoint directly, without redirects.
+Keep the operator console behind an administrative access boundary.
 
 If the server sits behind a reverse proxy, set `SKERRY_TRUSTED_PROXIES` to the proxy's IP so
 per-IP rate limits key on the real client address (from `X-Forwarded-For`) instead of the

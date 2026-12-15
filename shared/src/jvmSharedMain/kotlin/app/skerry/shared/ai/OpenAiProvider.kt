@@ -1,5 +1,7 @@
 package app.skerry.shared.ai
 
+import app.skerry.shared.io.ServiceTransportPolicy
+import app.skerry.shared.io.forCredentialService
 import app.skerry.shared.io.ResponseSizeLimit
 import app.skerry.shared.io.readAtMost
 import app.skerry.shared.io.responseTooLarge
@@ -42,11 +44,16 @@ import kotlinx.serialization.json.JsonElement
  */
 class OpenAiProvider private constructor(
     private val config: OpenAiConfig,
-    private val http: HttpClient,
+    http: HttpClient,
     private val ownsHttp: Boolean,
     /** Catalog-only client (never follows redirects, see [listModels]); falls back to the shared one. */
-    private val catalogHttp: HttpClient? = null,
+    catalogHttp: HttpClient? = null,
 ) : AiProvider {
+
+    private val sourceHttp = http
+    private val sourceCatalogHttp = catalogHttp
+    private val http = http.forCredentialService()
+    private val catalogHttp = catalogHttp?.forCredentialService()
 
     /** Shared (external) HttpClient — [close] does NOT close it; the caller owns the client. */
     constructor(config: OpenAiConfig, http: HttpClient, catalogHttp: HttpClient? = null) :
@@ -56,6 +63,7 @@ class OpenAiProvider private constructor(
     constructor(config: OpenAiConfig) : this(config, defaultHttpClient(), ownsHttp = true, catalogHttp = catalogHttpClient())
 
     override fun chat(request: AiChatRequest): Flow<AiDelta> = flow {
+        validateEndpoint()
         val wire = ChatReqWire(
             model = request.model,
             messages = request.messages.map { MsgWire(it.role.wire, it.content) },
@@ -146,6 +154,7 @@ class OpenAiProvider private constructor(
      * point bounds only what is kept, not what was read.
      */
     override suspend fun listModels(): List<String> {
+        validateEndpoint()
         val client = catalogHttp ?: sharedNoRedirect
         val statement = client.prepareGet("${config.baseUrl}/models") {
             header(HttpHeaders.Authorization, "Bearer ${config.apiKey}")
@@ -189,9 +198,17 @@ class OpenAiProvider private constructor(
             ?: throw AiException(AiException.Kind.PROTOCOL, "Model catalog response exceeds $MAX_CATALOG_BYTES bytes")
 
     override suspend fun close() {
+        http.close()
+        catalogHttp?.close()
         if (ownsHttp) {
-            http.close()
-            catalogHttp?.close()
+            sourceHttp.close()
+            sourceCatalogHttp?.close()
+        }
+    }
+
+    private fun validateEndpoint() {
+        if (!ServiceTransportPolicy.allowsHttp(config.baseUrl)) {
+            throw AiException(AiException.Kind.INVALID_REQUEST, "HTTPS is required outside loopback endpoints")
         }
     }
 

@@ -46,7 +46,7 @@
     <string name="sync_keep_connected">Keep me connected</string>
     <string name="sync_keep_connected_sub">Reconnect automatically after restart.</string>
     <string name="sync_keep_connected_sub_long">Reconnect automatically after restart — no password needed.</string>
-    <string name="sync_insecure_url_warning">Plain http:// — not encrypted in transit. Use https:// for anything but local testing.</string>
+    <string name="sync_insecure_url_warning">HTTPS is required. Plain HTTP is allowed only for a loopback endpoint on this device.</string>
     <string name="sync_connect">Connect</string>
     <string name="sync_zero_knowledge">Zero-knowledge</string>
     <string name="sync_zero_knowledge_password">Zero-knowledge · password never leaves this device</string>
