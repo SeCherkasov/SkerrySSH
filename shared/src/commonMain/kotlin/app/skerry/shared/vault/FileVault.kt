@@ -1,5 +1,6 @@
 package app.skerry.shared.vault
 
+import app.skerry.shared.ai.AiSettingsStore
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
@@ -167,15 +168,26 @@ class FileVault(
                 newDataKey.bytes.fill(0)
                 return@synchronized false
             }
-            // Records stay as-is: synced ones will arrive under the new key; local ones (under the
-            // old key) become unreadable. Commit happens after persist — a failed write leaves fields untouched.
-            rewrapMeta(newDataKey, password)
+            // Account records come back from sync. Device-only AI credentials have no such copy.
+            // Persist the replacement and new wrapper together before forgetting the old key.
+            val updated = records.map { it.resealLocalProvider(key, newDataKey) }
+            rewrapMeta(newDataKey, password, updated)
             key.bytes.fill(0) // old key no longer needed
             dataKey = newDataKey
-            catalogRevision.incrementAndGet()
+            replaceRecords(updated)
             true
         } finally {
             password.fill(' ')
+        }
+    }
+
+    private fun VaultRecord.resealLocalProvider(old: DataKey, new: DataKey): VaultRecord {
+        if (type != RecordType.SETTINGS || id != AiSettingsStore.SETTINGS_ID) return this
+        val plaintext = openRecord(old, this) ?: return this
+        return try {
+            copy(blob = crypto.seal(new, plaintext, recordAad(this)))
+        } finally {
+            plaintext.fill(0)
         }
     }
 
@@ -190,14 +202,17 @@ class FileVault(
     }
 
     /** Persist new metadata binding [key] to [password] (fresh salt + wrap); commits [meta] on success. */
-    private fun rewrapMeta(key: DataKey, password: CharArray) {
+    private fun rewrapMeta(key: DataKey, password: CharArray, updated: List<VaultRecord> = records) {
         val newSalt = crypto.newSalt()
         val newMaster = crypto.deriveMasterKey(password, newSalt)
-        val newWrapped = crypto.wrapDataKey(newMaster, key)
-        newMaster.bytes.fill(0)
+        val newWrapped = try {
+            crypto.wrapDataKey(newMaster, key)
+        } finally {
+            newMaster.bytes.fill(0)
+        }
         val versions = if (key === dataKey) session().compactedLibrary else null
         val newMeta = VaultMeta(FORMAT_VERSION, newSalt, newWrapped, keyCheckFor(key), versions)
-        writeFile(newMeta, records.toList())
+        writeFile(newMeta, updated)
         meta = newMeta
     }
 
