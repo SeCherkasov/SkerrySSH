@@ -991,7 +991,7 @@ class SyncCoordinator(
             // This also covers old-key settings after account-key adoption: require explicit choices.
             settingsStore.load()
             vault.clearRecords(dropped.toSet()) { record ->
-                record.id == SyncSettingsStore.SETTINGS_ID || deviceLocal.survivesClear(record)
+                SyncSettingsStore.isPolicy(record.type, record.id) || deviceLocal.survivesClear(record)
             }
         }
         catalogRefresh.invalidateAll()

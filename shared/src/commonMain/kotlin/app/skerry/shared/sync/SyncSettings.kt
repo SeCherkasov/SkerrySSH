@@ -77,10 +77,12 @@ class SyncSettingsStore(private val vault: Vault) {
     fun load(): SyncSettings = vault.transaction {
         if (!vault.isUnlocked) return@transaction SyncSettings()
         try {
-            val record = vault.records().firstOrNull { it.id == SETTINGS_ID }
+            val records = vault.records()
+            val record = records.firstOrNull { it.id == RECOVERY_ID && it.type == RecordType.SETTINGS }
+                ?: records.firstOrNull { it.id == SETTINGS_ID }
                 ?: return@transaction SyncSettings()
             if (record.type != RecordType.SETTINGS || record.deleted) throw SyncSettingsUnreadableException()
-            codec.decode(vault.openPayload(SETTINGS_ID)) ?: throw SyncSettingsUnreadableException()
+            codec.decode(vault.openPayload(record.id)) ?: throw SyncSettingsUnreadableException()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -89,12 +91,22 @@ class SyncSettingsStore(private val vault: Vault) {
         }
     }
 
-    fun save(settings: SyncSettings) {
-        codec.put(SETTINGS_ID, settings)
+    fun save(settings: SyncSettings) = vault.transaction {
+        // Never retype or erase a different store's record, even if it is a tombstone.
+        // Keep using the recovered policy across compaction and on devices without the collision.
+        val recover = vault.records().any {
+            (it.id == SETTINGS_ID && it.type != RecordType.SETTINGS) ||
+                (it.id == RECOVERY_ID && it.type == RecordType.SETTINGS)
+        }
+        codec.put(if (recover) RECOVERY_ID else SETTINGS_ID, settings)
     }
 
     companion object {
         /** Stable id of the sync settings singleton record in the vault. */
         const val SETTINGS_ID = "sync.settings"
+        private const val RECOVERY_ID = "sync.settings.recovered"
+
+        fun isPolicy(type: RecordType, id: String): Boolean =
+            type == RecordType.SETTINGS && (id == SETTINGS_ID || id == RECOVERY_ID)
     }
 }
