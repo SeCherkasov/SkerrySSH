@@ -49,7 +49,7 @@ export SKERRY_ADMIN_TOKEN="$(openssl rand -hex 16)"
 docker compose up -d --build
 ```
 
-Compose now allows one account by default. Register the owner on loopback, set `SKERRY_REGISTRATION=closed` and recreate the service before exposing it. Existing accounts keep access. On upgrade set `SKERRY_MAX_ACCOUNTS` explicitly for multi-user signups (0 for unlimited).
+Compose now allows one account by default. Register the owner on loopback, set `SKERRY_REGISTRATION=closed` and recreate the service before exposing it. Existing accounts keep access. On upgrade set `SKERRY_MAX_ACCOUNTS` explicitly for multi-user signups (0 for unlimited). Set `SKERRY_TRUSTED_PROXIES` only for actual proxy peers and monitor free disk space, including backups.
 
 Either way the server comes up on `http://localhost:8080`. Data lives in the `skerry-data`
 volume (SQLite). To switch to PostgreSQL, uncomment the `db` service and the postgres
