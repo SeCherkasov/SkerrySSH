@@ -42,6 +42,8 @@ import app.skerry.ui.sync.PasswordReplaceConfirm
 import app.skerry.ui.sync.SyncCoordinator
 import app.skerry.ui.sync.SyncSetupBody
 import app.skerry.ui.sync.SyncStatus
+import app.skerry.ui.sync.SyncFailureReason
+import app.skerry.ui.sync.SyncSettingsRecoveryAction
 import app.skerry.ui.sync.WebAccessCard
 import app.skerry.ui.sync.deviceLabel
 import app.skerry.ui.sync.syncAnnouncement
@@ -249,6 +251,10 @@ private fun SyncBody(sync: SyncCoordinator) {
                 errorMessage = if (s is SyncStatus.Failed && !busy) syncFailureText(s) else null,
                 busy = busy,
             )
+            if (!busy && (s as? SyncStatus.Failed)?.reason == SyncFailureReason.SyncSettingsUnreadable) {
+                MobileWhatSyncs(sync)
+                SyncSettingsRecoveryAction(sync)
+            }
         }
     }
 }

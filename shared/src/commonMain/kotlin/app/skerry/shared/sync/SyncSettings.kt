@@ -2,8 +2,9 @@ package app.skerry.shared.sync
 
 import app.skerry.shared.vault.RecordType
 import app.skerry.shared.vault.Vault
-import app.skerry.shared.vault.VaultSingletonStore
+import app.skerry.shared.vault.VaultRecordCodec
 import app.skerry.shared.vault.trashOriginType
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 
 /**
@@ -61,25 +62,35 @@ data class SyncSettings(
     }
 }
 
+/** An existing sync policy could not be read. Sync must stop until the user saves new choices. */
+class SyncSettingsUnreadableException : IllegalStateException("Sync settings are unreadable")
+
 /**
- * Reads/writes [SyncSettings] as the single [RecordType.SETTINGS] record in [Vault] (a singleton
- * with fixed [SETTINGS_ID], following [app.skerry.shared.vault.WorkspaceLayoutStore]). On a locked
- * vault [load] returns the default (everything on), [save] requires an unlocked vault
- * ([Vault.put]). A corrupt/missing payload falls back to the default: a new or older vault without
- * a settings record syncs everything, matching pre-feature behavior.
+ * The account's sync policy. Only a genuinely absent policy uses the historical all-enabled
+ * defaults when unlocked. Locked reads retain the display defaults; sync separately requires an
+ * unlocked vault. An existing unreadable, deleted or mistyped policy stops sync rather than changing
+ * the user's privacy choices. Saving replaces the policy with both explicitly selected flags.
  */
 class SyncSettingsStore(private val vault: Vault) {
+    private val codec = VaultRecordCodec(vault, RecordType.SETTINGS, SyncSettings.serializer())
 
-    // Corrupt payload / openPayload throw -> default to "sync everything" (see VaultSingletonStore):
-    // the sync loop must not fail on an unreadable settings record (that would abort drainPull).
-    private val store = VaultSingletonStore(vault, SETTINGS_ID, RecordType.SETTINGS, SyncSettings.serializer()) {
-        SyncSettings()
+    fun load(): SyncSettings = vault.transaction {
+        if (!vault.isUnlocked) return@transaction SyncSettings()
+        try {
+            val record = vault.records().firstOrNull { it.id == SETTINGS_ID }
+                ?: return@transaction SyncSettings()
+            if (record.type != RecordType.SETTINGS || record.deleted) throw SyncSettingsUnreadableException()
+            codec.decode(vault.openPayload(SETTINGS_ID)) ?: throw SyncSettingsUnreadableException()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Do not leak payload/crypto details through the UI error, or replace them with defaults.
+            throw SyncSettingsUnreadableException()
+        }
     }
 
-    fun load(): SyncSettings = store.load()
-
     fun save(settings: SyncSettings) {
-        store.save(settings)
+        codec.put(SETTINGS_ID, settings)
     }
 
     companion object {

@@ -337,6 +337,7 @@ enum class SyncFailureReason {
     PairingFailed,         // other pairing failures (no detail: don't expose crypto/Ktor internals)
     VaultRekeyFailed,      // vault couldn't be re-wrapped under the account password
     AccountKeyNotAdopted,  // the account's wrap didn't open under the account password — we'd sync unreadable records
+    SyncSettingsUnreadable, // sync paused until both category choices are explicitly saved again
     SaveSettingsFailed,    // sync settings didn't save (detail: cause)
     SyncFailed,            // sync cycle failure (detail: cause)
     RevokeFailed,          // device revoke failed (detail: cause)

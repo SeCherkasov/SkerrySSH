@@ -159,4 +159,5 @@
     <string name="web_access_not_connected">Connect to the sync server first.</string>
     <string name="web_access_remove_title">Disable web access?</string>
     <string name="web_access_remove_body">A browser signed in right now is signed out. Setting a password again reopens the page.</string>
+    <string name="sync_fail_settings_unreadable">Sync paused: sync choices are unreadable. Set Hosts &amp; groups and Snippets again to save both choices.</string>
 </resources>

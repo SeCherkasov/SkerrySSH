@@ -64,6 +64,8 @@ import app.skerry.ui.generated.resources.web_access_label
 import app.skerry.ui.sync.AccountCardModel
 import app.skerry.ui.sync.AccountIdentityBlock
 import app.skerry.ui.sync.SyncStatus
+import app.skerry.ui.sync.SyncFailureReason
+import app.skerry.ui.sync.SyncSettingsRecoveryAction
 import app.skerry.ui.sync.WebAccessCard
 import app.skerry.ui.sync.accountCardModelLocalized
 import app.skerry.ui.sync.deviceLabel
@@ -133,6 +135,9 @@ private fun LiveSyncSection(sync: app.skerry.ui.sync.SyncCoordinator, state: Des
     }
     WhatSyncsHeader()
     WhatSyncsToggles(sync)
+    if ((status as? SyncStatus.Failed)?.reason == SyncFailureReason.SyncSettingsUnreadable) {
+        SyncSettingsRecoveryAction(sync)
+    }
     // The device list is only known server-side while a session is active (Online).
     if (status is SyncStatus.Online) {
         // Same session requirement as the device list, and the same card as mobile: the web password
@@ -147,7 +152,7 @@ private fun LiveSyncSection(sync: app.skerry.ui.sync.SyncCoordinator, state: Des
  * Live "what syncs" toggles (account level): write [SyncSettings] to the vault through the
  * coordinator; a change goes out via the same live push. "SSH keys" and "Terminal history" are
  * omitted deliberately: keys authenticate hosts and always sync with "Hosts & groups" (a
- * separate switch would break the host-credential link), and terminal history isn't a feature yet.
+ * separate switch would break the host-credential link), and terminal history stays on this device.
  */
 @Composable
 private fun WhatSyncsToggles(sync: app.skerry.ui.sync.SyncCoordinator) {

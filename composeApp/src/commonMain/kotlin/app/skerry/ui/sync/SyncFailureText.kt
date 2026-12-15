@@ -24,6 +24,7 @@ import app.skerry.ui.generated.resources.stail_sync_fail_key_adopt
 import app.skerry.ui.generated.resources.stail_sync_fail_rekey
 import app.skerry.ui.generated.resources.sync_password_replace_title
 import app.skerry.ui.generated.resources.sync_fail_revoke
+import app.skerry.ui.generated.resources.sync_fail_settings_unreadable
 import app.skerry.ui.generated.resources.sync_fail_save_settings
 import app.skerry.ui.generated.resources.sync_fail_server_error
 import app.skerry.ui.generated.resources.sync_fail_sync
@@ -74,6 +75,7 @@ internal fun syncFailureResource(reason: SyncFailureReason): StringResource =
         SyncFailureReason.PairingFailed -> Res.string.sync_fail_pairing
         SyncFailureReason.VaultRekeyFailed -> Res.string.stail_sync_fail_rekey
         SyncFailureReason.AccountKeyNotAdopted -> Res.string.stail_sync_fail_key_adopt
+        SyncFailureReason.SyncSettingsUnreadable -> Res.string.sync_fail_settings_unreadable
         SyncFailureReason.SaveSettingsFailed -> Res.string.sync_fail_save_settings
         SyncFailureReason.SyncFailed -> Res.string.sync_fail_sync
         SyncFailureReason.RevokeFailed -> Res.string.sync_fail_revoke

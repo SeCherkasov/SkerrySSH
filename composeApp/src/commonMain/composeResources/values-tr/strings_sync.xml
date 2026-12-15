@@ -142,4 +142,5 @@
     <string name="web_access_not_connected">Önce eşitleme sunucusuna bağlanın.</string>
     <string name="web_access_remove_title">Web erişimi devre dışı bırakılsın mı?</string>
     <string name="web_access_remove_body">Şu anda oturum açmış bir tarayıcının oturumu kapatılır. Yeniden şifre belirlemek sayfayı tekrar açar.</string>
+    <string name="sync_fail_settings_unreadable">Eşitleme duraklatıldı: eşitleme seçimleri okunamıyor. İki seçimi de kaydetmek için “Sunucular ve gruplar” ve “Parçacıklar” seçeneklerini yeniden ayarlayın.</string>
 </resources>

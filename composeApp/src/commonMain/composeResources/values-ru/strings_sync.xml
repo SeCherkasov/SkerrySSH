@@ -158,4 +158,5 @@
     <string name="web_access_not_connected">Сначала подключитесь к серверу синхронизации.</string>
     <string name="web_access_remove_title">Отключить веб-доступ?</string>
     <string name="web_access_remove_body">Открытая сейчас сессия в браузере будет закрыта. Новый пароль откроет страницу снова.</string>
+    <string name="sync_fail_settings_unreadable">Синхронизация приостановлена: настройки синхронизации не читаются. Заново задайте «Хосты и группы» и «Сниппеты», чтобы сохранить оба выбора.</string>
 </resources>
