@@ -39,6 +39,9 @@ jobs:
         include:
           - language: java-kotlin
             build-mode: manual
+          - language: javascript-typescript
+            config-file: ./.github/codeql-web.yml
+            build-mode: none
           - language: actions
             build-mode: none
     steps:
@@ -87,6 +90,7 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
+          config-file: ${{ matrix.config-file }}
 
       - name: Build
         # CodeQL extracts Kotlin by tracing the compiler, so a task served from the build cache

@@ -1,0 +1,3 @@
+name: Skerry web console
+paths:
+  - server/src/main/resources/web
