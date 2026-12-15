@@ -67,7 +67,14 @@ jobs:
         # disassembles the shipped natives to prove they do not run AVX-512 before any CPU dispatch
         # (see the llamatik pin in gradle/libs.versions.toml). Both tests skip themselves where the
         # tool is missing, so without this step a regression in either would go green here.
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg binutils
+        run: |
+          # A third-party index on the runner can fail even when both Ubuntu packages are available.
+          ubuntu_sources=(
+            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
+            -o Dir::Etc::sourceparts=-
+          )
+          sudo apt-get "${ubuntu_sources[@]}" update
+          sudo apt-get "${ubuntu_sources[@]}" install -y ffmpeg binutils
 
       - name: Planned tests, builds and static analysis
         # Explicit leaf suites, builds/lint and detekt come from the shared planner. Compose tests
