@@ -166,8 +166,8 @@ configured provider when the host policy permits them.
 
 Provider settings and API keys stay in the encrypted vault on each device. Update all clients and rotate any key previously synced. Older encrypted copies can remain on the server.
 
-**The session assistant includes the last two command outputs by default.** Set the context
-selector to zero to omit them. Suggested commands require confirmation before execution;
+**Recent command output is off by default.** Choose how many outputs to include. Explain sends the selected output.
+Suggested commands require confirmation before execution;
 risky commands require an additional confirmation.
 
 <details>

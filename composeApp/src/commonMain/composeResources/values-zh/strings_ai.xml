@@ -9,7 +9,7 @@
     <string name="assistant_context_chip">上下文：%1$d</string>
     <string name="assistant_context_title">发送最近的输出数量</string>
     <string name="assistant_context_off">关闭</string>
-    <string name="assistant_policy_note">破坏性命令必须经你点击才会执行。仅将命令输出作为上下文发送——不含密钥与保险库。</string>
+    <string name="assistant_policy_note">默认不发送最近的输出。选择上下文以发送输出；“解释”会发送选定的输出。输出可能包含机密信息。命令仅在你点击后才会运行。</string>
     <string name="assistant_run">在会话中运行</string>
     <string name="assistant_run_anyway">仍然运行</string>
     <string name="assistant_confirm_run">确认运行</string>

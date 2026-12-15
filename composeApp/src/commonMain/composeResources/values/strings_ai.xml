@@ -9,7 +9,7 @@
     <string name="assistant_context_chip">context: %1$d</string>
     <string name="assistant_context_title">RECENT OUTPUTS TO SEND</string>
     <string name="assistant_context_off">Off</string>
-    <string name="assistant_policy_note">Destructive commands are never run without your click. Context sent: command output only — no keys, no vault.</string>
+    <string name="assistant_policy_note">Recent output is off by default. Choose context to send outputs; Explain sends the chosen output. Output may contain secrets. Commands run only after your click.</string>
     <string name="assistant_run">Run in session</string>
     <string name="assistant_run_anyway">Run anyway</string>
     <string name="assistant_confirm_run">Confirm run</string>

@@ -167,8 +167,8 @@ class SessionAssistantController(
         /** Context sizes offered by the panel's chip. */
         val CONTEXT_CHOICES = listOf(0, 1, 2, 5)
 
-        /** Default attached context: the last two command outputs, as in the design mock. */
-        const val DEFAULT_CONTEXT_OUTPUTS = 2
+        /** Recent output is opt-in for each session; a typed question starts without terminal context. */
+        const val DEFAULT_CONTEXT_OUTPUTS = 0
 
         /** Low, like the command path: this answers about a concrete machine, it doesn't write prose. */
         const val ANSWER_TEMPERATURE = 0.3
