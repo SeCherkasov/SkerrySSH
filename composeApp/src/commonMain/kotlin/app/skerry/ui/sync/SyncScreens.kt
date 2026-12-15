@@ -313,7 +313,7 @@ internal fun SyncSetupBody(
     var serverUrl by remember { mutableStateOf(saved?.serverUrl ?: "") }
     var account by remember { mutableStateOf(saved?.accountId ?: "") }
     var password by remember { mutableStateOf("") }
-    var keepConnected by remember { mutableStateOf(saved?.keepConnected ?: true) }
+    var keepConnected by remember { mutableStateOf(saved?.keepConnected ?: false) }
 
     val form = SyncSetupForm(serverUrl, account)
     val canSubmit = form.canSubmit(password.length) && !busy
@@ -431,7 +431,7 @@ private fun SyncJoinBody(sync: SyncCoordinator, errorMessage: String?) {
     var code by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
-    var keepConnected by remember { mutableStateOf(true) }
+    var keepConnected by remember { mutableStateOf(false) }
     var showScanner by remember { mutableStateOf(false) }
 
     if (showScanner) {

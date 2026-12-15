@@ -84,7 +84,7 @@ fun SyncSetupDialog(sync: SyncCoordinator, onDismiss: () -> Unit) {
     var serverUrl by remember { mutableStateOf(saved?.serverUrl ?: "") }
     var account by remember { mutableStateOf(saved?.accountId ?: "") }
     var password by remember { mutableStateOf("") }
-    var keepConnected by remember { mutableStateOf(saved?.keepConnected ?: true) }
+    var keepConnected by remember { mutableStateOf(saved?.keepConnected ?: false) }
 
     val form = SyncSetupForm(serverUrl, account)
     val canSubmit = form.canSubmit(password.length) && status != SyncStatus.Busy
