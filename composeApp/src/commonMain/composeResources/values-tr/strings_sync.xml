@@ -1,12 +1,12 @@
 <resources>
     <string name="sync_title">Eşitleme</string>
-    <string name="sync_mobile_intro">Cihazlarınız arasında uçtan uca şifreli eşitleme. Skerry verilerinizi hiçbir zaman düz metin olarak görmez.</string>
+    <string name="sync_mobile_intro">İçerik şifrelenir. Sunucu kayıt ve cihaz kimliklerini, türleri, boyutları ve zaman damgalarını görür.</string>
     <string name="sync_unavailable_title">Eşitleme kullanılamıyor</string>
     <string name="sync_unavailable_subtitle">Bu cihazda yapılandırılmamış.</string>
     <string name="sync_back">Geri</string>
 
     <string name="sync_setup_title">Eşitlemeyi kur</string>
-    <string name="sync_setup_desc">Bu cihazı eşitleme sunucunuza bağlayın. Uçtan uca şifreli — Skerry verilerinizi hiçbir zaman düz metin olarak görmez.</string>
+    <string name="sync_setup_desc">İçerik şifrelenir. Sunucu kayıt ve cihaz kimliklerini, türleri, boyutları ve zaman damgalarını görür.</string>
     <string name="sync_connecting">Bağlanılıyor…</string>
     <string name="sync_connecting_sub">Eşitleme sunucunuzla iletişim kuruluyor.</string>
     <string name="sync_syncing">Eşitleniyor…</string>
@@ -75,7 +75,7 @@
     <string name="sync_revoke">Erişimi kaldır</string>
     <string name="sync_device_unnamed">Adsız cihaz</string>
 
-    <string name="sync_setup_dialog_desc">Uçtan uca şifreli. Skerry verilerinizi hiçbir zaman düz metin olarak görmez — ana şifre cihazınızda kalır.</string>
+    <string name="sync_setup_dialog_desc">İçerik şifrelenir. Sunucu kayıt ve cihaz kimliklerini, türleri, boyutları ve zaman damgalarını görür.</string>
     <string name="sync_pairing_dialog_desc">Yeni cihazda “Eşleştirme kodum var” seçeneğini seçin, ardından bu QR kodunu tarayın veya aşağıdaki kodu yapıştırın. Kod bir kez çalışır.</string>
     <string name="sync_done">Bitti</string>
     <string name="sync_pairing_gen_failed">Eşleştirme kodu oluşturulamadı.</string>

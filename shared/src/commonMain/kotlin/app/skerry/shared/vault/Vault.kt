@@ -104,6 +104,9 @@ interface Vault {
      */
     fun exportDataKey(): DataKey?
 
+    /** Stable opaque address for a private identity. Implementations must never persist the input as an id. */
+    fun privateRecordId(type: RecordType, identity: String): String = error("private records unsupported")
+
     /**
      * Adopts the account key onto disk (Phase A sync): if [newDataKey] differs from
      * the current one, rewraps it under [password] (fresh salt) and rewrites the metadata+file — the

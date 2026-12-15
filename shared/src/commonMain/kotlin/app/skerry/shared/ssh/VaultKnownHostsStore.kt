@@ -41,23 +41,19 @@ class VaultKnownHostsStore(private val vault: Vault) : KnownHostsStore {
         // thread during connect(), and an auto-lock timeout could fire at that exact moment, which
         // would otherwise throw IllegalStateException mid-handshake. Failing to remember the key
         // is safer than dropping the connection: the next connect just re-asks TOFU.
-        if (!vault.isUnlocked) return
-        codec.put(idOf(host.host, host.port, host.keyType), host)
+        vault.transaction {
+            if (vault.isUnlocked) codec.put(idOf(host.host, host.port, host.keyType), host)
+        }
     }
 
-    override fun replace(host: KnownHost) {
-        // Same identity -> same id -> upsert.
-        if (!vault.isUnlocked) return // see [add]: no-op on a locked vault instead of throwing in connect()
-        codec.put(idOf(host.host, host.port, host.keyType), host)
-    }
+    override fun replace(host: KnownHost) = add(host)
 
     override fun remove(host: String, port: Int, keyType: String) {
-        if (!vault.isUnlocked) return // see [add]: no-op on a locked vault
-        codec.remove(idOf(host, port, keyType))
+        vault.transaction {
+            if (vault.isUnlocked) codec.remove(idOf(host, port, keyType))
+        }
     }
 
-    private companion object {
-        /** Deterministic id from the key identity triple. U+001F separator avoids collisions. */
-        fun idOf(host: String, port: Int, keyType: String): String = "$host\u001F$port\u001F$keyType"
-    }
+    private fun idOf(host: String, port: Int, keyType: String): String =
+        vault.privateRecordId(RecordType.KNOWN_HOST, "$host\u001F$port\u001F$keyType")
 }

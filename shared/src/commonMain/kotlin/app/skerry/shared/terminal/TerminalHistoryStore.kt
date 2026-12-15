@@ -44,13 +44,12 @@ class VaultTerminalHistoryStore(
 
     private val codec = VaultRecordCodec(vault, RecordType.TERMINAL_HISTORY, TerminalHistoryRecord.serializer())
 
-    override fun load(key: String): List<String> {
-        if (!vault.isUnlocked) return emptyList()
-        return codec.get(idOf(key))?.commands ?: emptyList()
+    override fun load(key: String): List<String> = vault.transaction {
+        if (!vault.isUnlocked) emptyList() else codec.get(idOf(key))?.commands.orEmpty()
     }
 
-    override fun save(key: String, commands: List<String>, label: String?) {
-        if (!vault.isUnlocked) return
+    override fun save(key: String, commands: List<String>, label: String?) = vault.transaction {
+        if (!vault.isUnlocked) return@transaction
         val id = idOf(key)
         val keptLabel = label ?: codec.get(id)?.label
         codec.put(id, TerminalHistoryRecord(key, commands.take(cap), keptLabel))
@@ -61,7 +60,7 @@ class VaultTerminalHistoryStore(
         return codec.list()
     }
 
-    private fun idOf(key: String): String = "$ID_PREFIX$key"
+    private fun idOf(key: String): String = vault.privateRecordId(RecordType.TERMINAL_HISTORY, "$ID_PREFIX$key")
 
     private companion object {
         const val ID_PREFIX = "termhist:"

@@ -119,6 +119,7 @@ class FileVault(
             dataKey = unwrapped
             adoptBody(body)
             migrateLegacyRecords()
+            migratePrivateAddresses()
             recordKeyCheck()
             UnlockResult.Success
         } finally {
@@ -142,7 +143,12 @@ class FileVault(
         this.dataKey = dataKey // assign the passed-in key — the caller does not wipe it (see contract)
         adoptBody(body)
         migrateLegacyRecords()
+        migratePrivateAddresses()
         UnlockResult.Success
+    }
+
+    override fun privateRecordId(type: RecordType, identity: String): String = synchronized(lock) {
+        requireUnlocked().privateRecordId(type, identity)
     }
 
     override fun exportDataKey(): DataKey? = synchronized(lock) {
@@ -263,9 +269,14 @@ class FileVault(
         val positions = records.positions.toMutableMap()
         val applied = mutableListOf<VaultRecord>()
         val rejected = mutableListOf<VaultRecord>()
-        for (r in remote) {
+        for (incoming in remote) {
+            val r = incoming.withPrivateAddress(crypto, key)
+            if (r == null) {
+                rejected += incoming
+                continue
+            }
             val index = positions[r.id] ?: -1
-            val local = if (index >= 0) working[index] else null
+            val local = working.getOrNull(index)
             if (retypes(local, r)) {
                 rejected += r
                 continue
@@ -288,9 +299,7 @@ class FileVault(
             }
             applied += r
         }
-        if (applied.isNotEmpty()) {
-            commitWithVersions(working, versions, applied.map { it.id })
-        }
+        commitWithVersions(working, versions, applied.map { it.id })
         MergeResult(applied, rejected)
     }
 
@@ -402,7 +411,8 @@ class FileVault(
         val drop = ids.toHashSet()
         // Only removes TOMBSTONES from the list: a live (newer, not-yet-pushed) record with the same
         // id is kept — the next push will carry it, or unpushed data would be lost.
-        val (removed, updated) = records.partition { it.id in drop && it.deleted }
+        // An older device or backup can still supply a live pin under its original address.
+        val (removed, updated) = records.partition { it.id in drop && it.deleted && it.type != RecordType.KNOWN_HOST }
         if (updated.size == records.size) return@synchronized // nothing to compact — leave the file untouched
         commit(currentMeta.rememberDeletions(removed, crypto, requireUnlocked()), updated)
     }
@@ -480,6 +490,7 @@ class FileVault(
         versions: Map<String, LibraryVersion>,
         written: List<String>,
     ) {
+        if (written.isEmpty()) return
         val current = session()
         val next = if (written.none { it in versions }) current
         else current.withVersions(versions - written, crypto, requireUnlocked())
@@ -561,6 +572,25 @@ class FileVault(
         val persisted = runCatching { writeFile(newMeta, migrated) }.isSuccess
         replaceRecords(migrated)
         if (persisted) meta = newMeta
+    }
+
+    /** A single atomic rewrite, retried on the next unlock if storage is unavailable. */
+    private fun migratePrivateAddresses() {
+        if (records.none { it.hasLegacyAddress() }) return
+        val key = requireUnlocked()
+        val byId = records.filterNot { it.hasLegacyAddress() }.associateByTo(linkedMapOf()) { it.id }
+        for (record in records.filter { it.hasLegacyAddress() }) {
+            val updated = record.withPrivateAddress(crypto, key)
+            val existing = updated?.let { byId[it.id] }
+            when {
+                updated == null || retypes(existing, updated) -> byId[record.id] = record
+                existing == null || !authenticates(key, existing) || outranks(existing, updated) ->
+                    byId[updated.id] = updated
+            }
+        }
+        val migrated = byId.values.toList()
+        runCatching { writeFile(session(), migrated) }
+        replaceRecords(migrated)
     }
 
     private fun keyCheckFor(key: DataKey): ByteArray = crypto.seal(key, ByteArray(0), KEY_CHECK_AAD)

@@ -37,6 +37,16 @@ goals verified by the project's own tests, not by a third-party audit.
 - **AI**: per-host policies control whether anything may be sent to a cloud provider;
   see [AI and privacy](README.md#ai-and-privacy) in the README.
 
+## Record metadata
+
+Record IDs, types, sizes, timestamps, device IDs and deletion flags are visible.
+On unlock the vault re-seals readable legacy SSH pins and terminal histories with
+keyed identifiers. Update all clients and the server together. Older clients still
+use the original addresses and may retain obsolete trust decisions. Upgraded clients
+merge authenticated legacy pins by version and device ID and retain revocation
+markers to prevent an old copy from restoring a deleted pin. Historical server
+records and backups can still contain the original addresses.
+
 ## Transport (self-hosted sync server)
 
 The sync server speaks **plain HTTP** — it has no built-in TLS. Terminate TLS with a
@@ -68,7 +78,7 @@ Skerry is designed to protect against:
 
 - **Theft of data at rest** — the vault is encrypted; without the master password the
   data is unreadable (assuming a strong master password).
-- **A compromised or curious sync server** — the server only ever sees ciphertext and
+- **A compromised or curious sync server** — the server sees ciphertext, metadata and
   an SRP-6a verifier; it cannot decrypt vault records or recover the password.
 - **Network eavesdropping on sync credentials** — SRP-6a never transmits the password.
 

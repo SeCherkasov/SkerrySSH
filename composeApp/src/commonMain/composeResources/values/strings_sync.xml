@@ -1,14 +1,14 @@
 <resources>
     <!-- Sync / self-hosted синхронизация (mobile Sync screen, онбординг, диалоги паринга) -->
     <string name="sync_title">Sync</string>
-    <string name="sync_mobile_intro">End-to-end encrypted sync across your devices. Skerry never sees your data in plaintext.</string>
+    <string name="sync_mobile_intro">Record contents are encrypted. The server sees record IDs, types, sizes, timestamps and device IDs.</string>
     <string name="sync_unavailable_title">Sync unavailable</string>
     <string name="sync_unavailable_subtitle">Not configured on this device.</string>
     <string name="sync_back">Back</string>
 
     <!-- Онбординг / форма подключения -->
     <string name="sync_setup_title">Set up sync</string>
-    <string name="sync_setup_desc">Connect this device to your sync server. End-to-end encrypted — Skerry never sees your data in plaintext.</string>
+    <string name="sync_setup_desc">Record contents are encrypted. The server sees record IDs, types, sizes, timestamps and device IDs.</string>
     <string name="sync_connecting">Connecting…</string>
     <string name="sync_connecting_sub">Talking to your sync server.</string>
     <string name="sync_syncing">Syncing…</string>
@@ -87,7 +87,7 @@
     <string name="sync_device_unnamed">Unnamed device</string>
 
     <!-- Desktop-диалоги -->
-    <string name="sync_setup_dialog_desc">End-to-end encrypted. Skerry never sees your data in plaintext — the master password stays on your device.</string>
+    <string name="sync_setup_dialog_desc">Record contents are encrypted. The server sees record IDs, types, sizes, timestamps and device IDs.</string>
     <string name="sync_pairing_dialog_desc">On the new device pick “I have a pairing code”, then scan this QR or paste the code below. It works once.</string>
     <string name="sync_done">Done</string>
     <string name="sync_pairing_gen_failed">Couldn't create a pairing code.</string>

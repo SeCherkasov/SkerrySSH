@@ -4,6 +4,7 @@ import app.skerry.shared.vault.MergeResult
 import app.skerry.shared.vault.RecordType
 import app.skerry.shared.vault.Vault
 import app.skerry.shared.vault.VaultRecord
+import app.skerry.shared.vault.hasLegacyAddress
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -149,7 +150,7 @@ class SyncEngine(
             val filter = settings()
             vault.revision to vault.records().filter {
                 context.ensureActive()
-                filter.shouldSync(it.type, it.id) && !deviceLocal.blocksOutgoing(it)
+                !it.hasLegacyAddress() && filter.shouldSync(it.type, it.id) && !deviceLocal.blocksOutgoing(it)
             }
         } else null
         val pushed = snapshot?.let { (revision, local) ->

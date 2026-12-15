@@ -1,14 +1,14 @@
 <resources>
     <!-- 同步 / 自托管同步（移动端同步屏幕、引导、配对对话框） -->
     <string name="sync_title">同步</string>
-    <string name="sync_mobile_intro">跨设备端到端加密同步。Skerry 永远不会看到你的明文数据。</string>
+    <string name="sync_mobile_intro">记录内容已加密。服务器可见记录标识、类型、大小、时间戳和设备标识。</string>
     <string name="sync_unavailable_title">同步不可用</string>
     <string name="sync_unavailable_subtitle">此设备未配置同步。</string>
     <string name="sync_back">返回</string>
 
     <!-- 引导 / 连接表单 -->
     <string name="sync_setup_title">设置同步</string>
-    <string name="sync_setup_desc">将此设备连接到你的同步服务器。端到端加密 — Skerry 永远不会看到你的明文数据。</string>
+    <string name="sync_setup_desc">记录内容已加密。服务器可见记录标识、类型、大小、时间戳和设备标识。</string>
     <string name="sync_connecting">连接中…</string>
     <string name="sync_connecting_sub">正在与同步服务器通信。</string>
     <string name="sync_syncing">同步中…</string>
@@ -86,7 +86,7 @@
     <string name="sync_device_unnamed">未命名设备</string>
 
     <!-- 桌面端对话框 -->
-    <string name="sync_setup_dialog_desc">端到端加密。Skerry 永远不会看到你的明文数据 — 主密码只留在你的设备上。</string>
+    <string name="sync_setup_dialog_desc">记录内容已加密。服务器可见记录标识、类型、大小、时间戳和设备标识。</string>
     <string name="sync_pairing_dialog_desc">在新设备上选择“我有配对码”，然后扫描此二维码或粘贴下方代码。仅可使用一次。</string>
     <string name="sync_done">完成</string>
     <string name="sync_pairing_gen_failed">无法创建配对码。</string>

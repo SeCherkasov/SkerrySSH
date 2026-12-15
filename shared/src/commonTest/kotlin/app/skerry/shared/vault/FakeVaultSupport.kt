@@ -101,6 +101,7 @@ internal class FakeVault : Vault {
     override fun changePassword(oldPassword: CharArray, newPassword: CharArray): Boolean = true
     override fun verifyPassword(password: CharArray): Boolean = true
     override fun unlockWithDataKey(dataKey: DataKey): UnlockResult = UnlockResult.Corrupted
+    override fun privateRecordId(type: RecordType, identity: String): String = "test:$type:$identity"
     override fun exportDataKey(): DataKey? = null
     override fun adoptDataKey(newDataKey: DataKey, password: CharArray): Boolean = false
 

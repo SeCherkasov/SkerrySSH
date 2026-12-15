@@ -4,6 +4,7 @@ import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.lessEq
+import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.jdbc.selectAll
 
 /**
@@ -31,4 +32,6 @@ internal fun tombstoneWatermark(accountId: String): Long {
 
 /** Predicate for "account tombstone already propagated to all devices" (deleted && serverSeq <= watermark). */
 internal fun propagatedTombstones(accountId: String, watermark: Long): Op<Boolean> =
-    (Records.accountId eq accountId) and (Records.deleted eq true) and (Records.serverSeq lessEq watermark)
+    (Records.accountId eq accountId) and (Records.deleted eq true) and (Records.serverSeq lessEq watermark) and
+        // New clients still translate legacy addresses. Keep revocations while those copies can return.
+        (Records.type neq "KNOWN_HOST")

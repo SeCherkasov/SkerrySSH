@@ -1,14 +1,14 @@
 <resources>
     <!-- Sync / self-hosted синхронизация -->
     <string name="sync_title">Синхронизация</string>
-    <string name="sync_mobile_intro">Сквозное шифрование синхронизации между вашими устройствами. Skerry никогда не видит ваши данные в открытом виде.</string>
+    <string name="sync_mobile_intro">Содержимое записей зашифровано. Сервер видит идентификаторы записей и устройств, типы, размеры и время изменений.</string>
     <string name="sync_unavailable_title">Синхронизация недоступна</string>
     <string name="sync_unavailable_subtitle">Не настроена на этом устройстве.</string>
     <string name="sync_back">Назад</string>
 
     <!-- Онбординг / форма подключения -->
     <string name="sync_setup_title">Настроить синхронизацию</string>
-    <string name="sync_setup_desc">Подключите это устройство к вашему серверу синхронизации. Сквозное шифрование — Skerry никогда не видит ваши данные в открытом виде.</string>
+    <string name="sync_setup_desc">Содержимое записей зашифровано. Сервер видит идентификаторы записей и устройств, типы, размеры и время изменений.</string>
     <string name="sync_connecting">Подключение…</string>
     <string name="sync_connecting_sub">Связь с сервером синхронизации.</string>
     <string name="sync_syncing">Синхронизация…</string>
@@ -86,7 +86,7 @@
     <string name="sync_device_unnamed">Устройство без имени</string>
 
     <!-- Desktop-диалоги -->
-    <string name="sync_setup_dialog_desc">Сквозное шифрование. Skerry никогда не видит ваши данные в открытом виде — мастер-пароль остаётся на вашем устройстве.</string>
+    <string name="sync_setup_dialog_desc">Содержимое записей зашифровано. Сервер видит идентификаторы записей и устройств, типы, размеры и время изменений.</string>
     <string name="sync_pairing_dialog_desc">На новом устройстве выберите «У меня есть код связывания», затем отсканируйте этот QR-код или вставьте код ниже. Код срабатывает один раз.</string>
     <string name="sync_done">Готово</string>
     <string name="sync_pairing_gen_failed">Не удалось создать код связывания.</string>
