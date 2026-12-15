@@ -45,13 +45,12 @@ import kotlin.time.TimeSource
 class RemoteDesktopScreenState(
     private val session: RemoteDesktopSession,
     private val scope: CoroutineScope,
-    private val onClipboard: (String) -> Unit = {},
     remoteResizeInitial: Boolean = false,
     private val onRemoteResizeChanged: (Boolean) -> Unit = {},
     /** The profile's remembered quality (V-03); applied at connect, changes reported outward. */
     private val qualityInitial: RemoteDesktopQuality = RemoteDesktopQuality.Auto,
     private val onQualityChanged: (RemoteDesktopQuality) -> Unit = {},
-    clipboardSharedInitial: Boolean = true,
+    clipboardSharedInitial: Boolean = false,
     private val viewOnlyInitial: Boolean = false,
     backgroundRgb: Int? = null,
 ) {
@@ -244,7 +243,7 @@ class RemoteDesktopScreenState(
         lifetime.send { session.setQuality(newQuality) }
     }
 
-    private val peripheral = RemoteDesktopPeripheralState(onClipboard, clipboardSharedInitial)
+    private val peripheral = RemoteDesktopPeripheralState(clipboardSharedInitial)
 
     /** Remote cursor sprite; null when hidden or the server paints it. */
     val cursor: VncCursorImage? get() = peripheral.cursor
@@ -321,7 +320,7 @@ class RemoteDesktopScreenState(
     /** Whether the local audio output stopped taking blocks. */
     val audioFailed: Boolean get() = peripheral.audioFailed
 
-    /** Controls clipboard sharing in both directions. */
+    /** Opt-in for clipboard preview and explicit transfers; never enables automatic mirroring. */
     val clipboardShared: Boolean get() = peripheral.clipboardShared
 
     fun toggleClipboardShared() = peripheral.toggleClipboardShared()
@@ -351,7 +350,7 @@ class RemoteDesktopScreenState(
      */
     val close: StateFlow<RemoteDesktopUpdate.Closed?> = lifetime.close
 
-    /** Latest clipboard text from the remote host; the view mirrors it into the system clipboard. */
+    /** Latest remote clipboard for preview; only Copy here writes it to the system clipboard. */
     val serverClipboard: String? get() = peripheral.serverClipboard
 
     val serverName: String get() = session.title

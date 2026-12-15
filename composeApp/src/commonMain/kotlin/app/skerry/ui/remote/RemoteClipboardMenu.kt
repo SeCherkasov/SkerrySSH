@@ -31,6 +31,7 @@ import app.skerry.ui.generated.resources.rd_clipboard_failed
 import app.skerry.ui.generated.resources.rd_clipboard_from_remote
 import app.skerry.ui.generated.resources.rd_clipboard_send
 import app.skerry.ui.generated.resources.rd_clipboard_share
+import app.skerry.ui.generated.resources.rd_clipboard_manual
 import app.skerry.ui.generated.resources.rd_clipboard_unprintable
 import app.skerry.ui.terminal.SystemClipboard
 import app.skerry.ui.terminal.rememberSystemClipboard
@@ -56,6 +57,10 @@ internal fun ClipboardMenu(screen: RemoteDesktopScreenState, actions: ClipboardA
     val shared = screen.clipboardShared
     Column(Modifier.fillMaxWidth()) {
         CheckRow(stringResource(Res.string.rd_clipboard_share), shared, screen::toggleClipboardShared)
+        Txt(
+            stringResource(Res.string.rd_clipboard_manual), color = Skerry.colors.dim, size = 10.5.sp,
+            modifier = Modifier.padding(horizontal = ROW_PADDING, vertical = 6.dp),
+        )
         if (shared) {
             HLine(modifier = Modifier.padding(vertical = 4.dp))
             val remote = screen.serverClipboard
@@ -69,12 +74,9 @@ internal fun ClipboardMenu(screen: RemoteDesktopScreenState, actions: ClipboardA
                 // and as a sibling of the spaced column that silent node would push the buttons down
                 // on every clipboard.
                 Column {
-                    // Text a server wrote, and on VNC it is on the local clipboard already — the
-                    // bridge mirrors it as it arrives — so this line is not a gate, it is the user's
-                    // one look at what they are carrying, and it has to read as the string that was
-                    // copied. Sanitized like every other foreign string, and pinned left-to-right on
-                    // top of that: the sanitizer drops the format characters, not the strong RTL
-                    // letters that reorder a line on their own.
+                    // The preview is untrusted text; copying is a separate explicit action.
+                    // Pin it left-to-right as well: removing format characters does not remove
+                    // strong RTL letters that can reorder a line on their own.
                     //
                     // Walked once per clipboard rather than once per recomposition: the menu
                     // recomposes on a failed copy and on hover, and the string can be megabytes of
@@ -171,7 +173,8 @@ internal fun rememberClipboardActions(
         ClipboardActions(
             failed = failed,
             copyHere = { text ->
-                scope.launch {
+                if (screen?.clipboardShared == true) scope.launch {
+                    if (!screen.clipboardShared) return@launch
                     report(
                         try {
                             // Both ends of this menu go through the same system clipboard; on
@@ -189,8 +192,9 @@ internal fun rememberClipboardActions(
                 Unit
             },
             sendMine = {
-                if (screen != null) {
+                if (screen?.clipboardShared == true) {
                     scope.launch {
+                        if (!screen.clipboardShared) return@launch
                         report(
                             try {
                                 clipboard.read()?.let(screen::onLocalClipboard)

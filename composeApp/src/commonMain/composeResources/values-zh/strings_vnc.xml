@@ -68,7 +68,7 @@
     <string name="rd_clipboard_send">发送本机内容</string>
     <string name="rd_audio">声音</string>
     <string name="rd_audio_device_lost">音频设备已停止接收声音。请在配置中改选输出设备后重新连接。</string>
-    <string name="rd_clipboard_share">共享剪贴板</string>
+    <string name="rd_clipboard_share">启用剪贴板操作</string>
     <string name="rd_display">显示</string>
     <string name="rd_fullscreen">铺满窗口</string>
     <string name="rd_fullscreen_exit">退出铺满窗口</string>
@@ -97,4 +97,5 @@
     <string name="rdp_drop_refused">连接被拒绝。</string>
     <string name="rdp_drop_unresolved">找不到主机。</string>
     <string name="rd_reconnect">重新连接</string>
+    <string name="rd_clipboard_manual">仅在点击“发送本机内容”或“复制到本机”时传输文本。</string>
 </resources>

@@ -68,7 +68,7 @@
     <string name="rd_clipboard_send">Meines senden</string>
     <string name="rd_audio">Ton</string>
     <string name="rd_audio_device_lost">Das Audiogerät nimmt keinen Ton mehr an. Wähle im Profil eine andere Ausgabe und verbinde dich erneut.</string>
-    <string name="rd_clipboard_share">Zwischenablage teilen</string>
+    <string name="rd_clipboard_share">Zwischenablage-Aktionen aktivieren</string>
     <string name="rd_display">Anzeige</string>
     <string name="rd_fullscreen">Fenster ausfüllen</string>
     <string name="rd_fullscreen_exit">Volles Fenster verlassen</string>
@@ -98,4 +98,5 @@
     <string name="rdp_drop_refused">Verbindung abgelehnt.</string>
     <string name="rdp_drop_unresolved">Host nicht gefunden.</string>
     <string name="rd_reconnect">Erneut verbinden</string>
+    <string name="rd_clipboard_manual">Text wird nur mit Meines senden oder Hierhin kopieren übertragen.</string>
 </resources>

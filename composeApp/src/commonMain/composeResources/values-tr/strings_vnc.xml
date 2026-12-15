@@ -66,7 +66,7 @@
     <string name="rd_clipboard_send">Benimkini gönder</string>
     <string name="rd_audio">Ses</string>
     <string name="rd_audio_device_lost">Ses cihazı sesi almayı bıraktı. Profilde başka bir çıkış seçip yeniden bağlanın.</string>
-    <string name="rd_clipboard_share">Panoyu paylaş</string>
+    <string name="rd_clipboard_share">Pano işlemlerini etkinleştir</string>
     <string name="rd_display">Ekran</string>
     <string name="rd_fullscreen">Pencereyi doldur</string>
     <string name="rd_fullscreen_exit">Tam pencereden çık</string>
@@ -95,4 +95,5 @@
     <string name="rdp_drop_refused">Bağlantı reddedildi.</string>
     <string name="rdp_drop_unresolved">Sunucu bulunamadı.</string>
     <string name="rd_reconnect">Yeniden bağlan</string>
+    <string name="rd_clipboard_manual">Metin yalnızca Benimkini gönder veya Buraya kopyala düğmesine basıldığında aktarılır.</string>
 </resources>

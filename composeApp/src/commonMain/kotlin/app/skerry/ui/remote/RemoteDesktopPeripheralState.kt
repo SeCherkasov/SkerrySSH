@@ -9,7 +9,7 @@ import app.skerry.shared.graphics.RemoteDesktopUpdate
 import app.skerry.ui.vnc.VncCursorImage
 
 /** Cursor, clipboard and audio presentation, independent of framebuffer and connection lifetime. */
-internal class RemoteDesktopPeripheralState(private val onClipboard: (String) -> Unit, clipboardSharedInitial: Boolean) {
+internal class RemoteDesktopPeripheralState(clipboardSharedInitial: Boolean) {
     var cursor: VncCursorImage? by mutableStateOf(null)
         private set
     var serverPointer: IntOffset? by mutableStateOf(null)
@@ -47,7 +47,6 @@ internal class RemoteDesktopPeripheralState(private val onClipboard: (String) ->
 
             is RemoteDesktopUpdate.ClipboardText -> if (clipboardShared) {
                 serverClipboard = update.text
-                onClipboard(update.text)
             }
 
             is RemoteDesktopUpdate.AudioPlaybackFailing -> audioFailed = update.failing
