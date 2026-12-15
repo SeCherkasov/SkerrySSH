@@ -8,12 +8,16 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.plus
 import org.jetbrains.exposed.v1.core.statements.api.ExposedBlob
+import org.jetbrains.exposed.v1.core.vendors.PostgreSQLDialect
+import org.jetbrains.exposed.v1.core.vendors.currentDialect
 import org.jetbrains.exposed.v1.exceptions.ExposedSQLException
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
+
+class AccountLimitReached : IllegalStateException("registration limit reached")
 
 /** Accounts: registration (SRP verifier + wrapped dataKey) and lookup. */
 class AccountRepository(private val db: Database) {
@@ -25,7 +29,14 @@ class AccountRepository(private val db: Database) {
         srpVerifier: String,
         wrappedDataKey: ByteArray,
         now: Long = System.currentTimeMillis(),
+        maxAccounts: Int = 0,
     ): AccountRow = dbTransaction(db) {
+        if (maxAccounts > 0) {
+            // SQLite uses one connection. Serialize PostgreSQL writers across replicas too,
+            // including the empty-table case where there is no account row to lock yet.
+            if (currentDialect is PostgreSQLDialect) exec("LOCK TABLE accounts IN SHARE ROW EXCLUSIVE MODE")
+            if (Accounts.selectAll().count() >= maxAccounts) throw AccountLimitReached()
+        }
         val exists = Accounts.selectAll().where { Accounts.id eq accountId }.any()
         check(!exists) { "account already exists" }
         try {

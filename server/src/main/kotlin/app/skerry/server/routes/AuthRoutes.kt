@@ -1,5 +1,6 @@
 package app.skerry.server.routes
 
+import app.skerry.server.db.AccountLimitReached
 import app.skerry.server.RateLimits
 import app.skerry.server.Services
 import app.skerry.server.accountId
@@ -69,16 +70,6 @@ fun Route.authRoutes(services: Services) {
                 call.respond(HttpStatusCode.BadRequest, ErrorResponse("malformed SRP material"))
                 return@post
             }
-            // Optional per-instance cap (backstop for an instance left open). The count/create window
-            // is a benign soft-limit race: the cap can overshoot by a few under concurrent registration,
-            // never a security boundary. create() still enforces uniqueness.
-            val cap = services.config.maxAccounts
-            if (cap > 0 && services.accounts.count() >= cap) {
-                services.metrics.registrationRejected(RegistrationRejection.CAP_REACHED)
-                services.metrics.authAttempt(AuthKind.REGISTER, AuthOutcome.DENIED)
-                call.respond(HttpStatusCode.Forbidden, ErrorResponse("registration limit reached"))
-                return@post
-            }
             // base64-decode before writing to the DB: invalid payload -> 400, not 500.
             val wrapped = req.wrappedDataKey.unb64()
             try {
@@ -87,7 +78,13 @@ fun Route.authRoutes(services: Services) {
                     srpSalt = req.srpSalt,
                     srpVerifier = req.srpVerifier,
                     wrappedDataKey = wrapped,
+                    maxAccounts = services.config.maxAccounts,
                 )
+            } catch (_: AccountLimitReached) {
+                services.metrics.registrationRejected(RegistrationRejection.CAP_REACHED)
+                services.metrics.authAttempt(AuthKind.REGISTER, AuthOutcome.DENIED)
+                call.respond(HttpStatusCode.Forbidden, ErrorResponse("registration limit reached"))
+                return@post
             } catch (_: IllegalStateException) {
                 // Existence check inside create() plus catching the PK race (PostgreSQL) -> a single 409.
                 services.metrics.authAttempt(AuthKind.REGISTER, AuthOutcome.ERROR)

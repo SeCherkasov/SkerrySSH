@@ -136,7 +136,8 @@ data class ServerConfig(
                     .split(",").map { it.trim() }.filter { it.isNotEmpty() },
                 // Default open for backward compatibility; anything other than "open" (case-insensitive) closes it.
                 registrationOpen = str("SKERRY_REGISTRATION", "open").equals("open", ignoreCase = true),
-                maxAccounts = int("SKERRY_MAX_ACCOUNTS", 0).coerceAtLeast(0),
+                maxAccounts = str("SKERRY_MAX_ACCOUNTS", "0").toIntOrNull()?.takeIf { it >= 0 }
+                    ?: throw IllegalArgumentException("SKERRY_MAX_ACCOUNTS must be a non-negative integer"),
                 metrics = MetricsExposure.parse(str("SKERRY_METRICS", "off")),
                 metricsToken = str("SKERRY_METRICS_TOKEN", ""),
                 // Floor of 15s: below that the collector scans `records` more often than the numbers
