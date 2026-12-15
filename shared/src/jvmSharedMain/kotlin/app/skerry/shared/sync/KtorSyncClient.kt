@@ -1,5 +1,7 @@
 package app.skerry.shared.sync
 
+import app.skerry.shared.io.ServiceTransportPolicy
+import app.skerry.shared.io.forCredentialService
 import app.skerry.shared.io.ResponseSizeLimit
 import app.skerry.shared.io.WebSocketLimits
 import app.skerry.shared.io.readAtMost
@@ -99,11 +101,14 @@ import java.util.Base64
  */
 class KtorSyncClient(
     private val serverUrl: String,
-    private val http: HttpClient = defaultHttpClient(),
+    http: HttpClient = defaultHttpClient(),
 ) : SyncClient, TeamClient, WebAccessClient,
     // Session sharing is its own protocol over the same server and the same HTTP client; delegated
     // rather than inlined, so this file stays about sync and Teams.
     app.skerry.shared.share.SessionShareClient by app.skerry.shared.share.KtorSessionShareClient(serverUrl, http) {
+
+    private val sourceHttp = http
+    private val http = http.forCredentialService()
 
     private val params: SRP6CryptoParams = SRP6CryptoParams.getInstance(2048, "SHA-256")
     private val random = SecureRandom()
@@ -547,7 +552,10 @@ class KtorSyncClient(
         false
     }
 
-    override suspend fun close() = http.close()
+    override suspend fun close() {
+        http.close()
+        sourceHttp.close()
+    }
 
     // --- helpers ---
 
@@ -562,6 +570,7 @@ class KtorSyncClient(
 
     /** Wraps transport failures in [SyncException] (instead of a bare IOException escaping). */
     private suspend fun request(call: suspend () -> HttpResponse): HttpResponse = try {
+        require(ServiceTransportPolicy.allowsHttp(serverUrl)) { "HTTPS is required outside loopback endpoints" }
         call()
     } catch (e: CancellationException) {
         throw e // coroutine cancellation isn't a network failure, must not be swallowed (would break structured concurrency)

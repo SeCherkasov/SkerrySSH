@@ -26,7 +26,8 @@
 
 ```bash
 docker run -d --name skerry-sync \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
+  -e SKERRY_MAX_ACCOUNTS=1 \
   -e SKERRY_JWT_SECRET="$(openssl rand -base64 48)" \
   -e SKERRY_ADMIN_TOKEN="$(openssl rand -hex 16)" \
   -v skerry-data:/data \
@@ -44,6 +45,8 @@ export SKERRY_JWT_SECRET="$(openssl rand -base64 48)"
 export SKERRY_ADMIN_TOKEN="$(openssl rand -hex 16)"
 docker compose up -d --build
 ```
+
+Compose 默认只允许一个账户。请在本机注册所有者，将 `SKERRY_REGISTRATION=closed` 并重新创建服务后再对外开放。已有账户可继续登录。升级时如需多人注册，请显式设置 `SKERRY_MAX_ACCOUNTS`（0 表示不限）。仅在 `SKERRY_TRUSTED_PROXIES` 中填写实际代理地址，并监控磁盘空间和备份。
 
 两种方式都会让服务器起在 `http://localhost:8080`。数据放在 `skerry-data` 卷里（SQLite）。
 要换成 PostgreSQL，取消 `docker-compose.yml` 中 `db` 服务和 postgres 变量的注释。
@@ -348,9 +351,7 @@ server {
 
 把服务器绑定到回环地址（`SKERRY_HOST=127.0.0.1`），这样 8080 端口就无法绕过代理被访问。
 
-> **在可信局域网内不启用 TLS 自托管**是一个可以接受的、有意为之的选择：流量是端到端加密的，
-> 元数据也留在局域网内。Android 客户端允许明文连接（`network_security_config.xml`）。
-> 一旦这台主机能从外部访问 — 就加上 TLS。
+> 即使在局域网中，客户端也需要 HTTPS。仅本机回环地址允许使用 HTTP。请限制操作员控制台仅在管理网络内可访问。
 
 ## 测试
 

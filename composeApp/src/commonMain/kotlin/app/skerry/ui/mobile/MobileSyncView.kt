@@ -42,6 +42,8 @@ import app.skerry.ui.sync.PasswordReplaceConfirm
 import app.skerry.ui.sync.SyncCoordinator
 import app.skerry.ui.sync.SyncSetupBody
 import app.skerry.ui.sync.SyncStatus
+import app.skerry.ui.sync.SyncFailureReason
+import app.skerry.ui.sync.SyncSettingsRecoveryAction
 import app.skerry.ui.sync.WebAccessCard
 import app.skerry.ui.sync.deviceLabel
 import app.skerry.ui.sync.syncAnnouncement
@@ -66,6 +68,7 @@ import app.skerry.ui.generated.resources.sync_linked_title
 import app.skerry.ui.generated.resources.sync_reconnect_password
 import app.skerry.ui.generated.resources.sync_what_syncs
 import app.skerry.ui.generated.resources.sync_what_hosts
+import app.skerry.ui.generated.resources.sync_retention_hint
 import app.skerry.ui.generated.resources.sync_what_snippets
 import app.skerry.ui.generated.resources.sync_link_device
 import app.skerry.ui.generated.resources.sync_hide
@@ -249,6 +252,10 @@ private fun SyncBody(sync: SyncCoordinator) {
                 errorMessage = if (s is SyncStatus.Failed && !busy) syncFailureText(s) else null,
                 busy = busy,
             )
+            if (!busy && (s as? SyncStatus.Failed)?.reason == SyncFailureReason.SyncSettingsUnreadable) {
+                MobileWhatSyncs(sync)
+                SyncSettingsRecoveryAction(sync)
+            }
         }
     }
 }
@@ -281,7 +288,7 @@ private fun MobileWhatSyncs(sync: SyncCoordinator) {
     HLine(modifier = Modifier.padding(top = 20.dp))
     MobileSectionLabel(stringResource(Res.string.sync_what_syncs), top = 18.dp, bottom = 4.dp)
     // onToggle reads the current value from the flow, not a composition snapshot (stale-closure write-write).
-    MobileSyncToggleRow(stringResource(Res.string.sync_what_hosts), null, on = settings.syncHosts) {
+    MobileSyncToggleRow(stringResource(Res.string.sync_what_hosts), stringResource(Res.string.sync_retention_hint), on = settings.syncHosts) {
         val current = sync.syncSettings.value
         sync.setSyncSettings(current.copy(syncHosts = !current.syncHosts))
     }

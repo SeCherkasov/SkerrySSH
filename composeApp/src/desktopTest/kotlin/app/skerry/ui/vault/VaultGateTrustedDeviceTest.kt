@@ -38,7 +38,7 @@ import kotlin.test.assertTrue
 /**
  * The gate on a trusted device (issue #398), over a real vault and the real keyring key store — only
  * the OS keyring is in memory. The user chose "always automatic": the vault opens with nobody asked,
- * so every lock that would follow is gone too, and the manual one is not offered.
+ * but the user can still lock it for the rest of the session.
  */
 @OptIn(ExperimentalTestApi::class)
 class VaultGateTrustedDeviceTest {
@@ -47,7 +47,6 @@ class VaultGateTrustedDeviceTest {
     private val crypto = IonspinVaultCrypto()
     private val secrets = MemorySecrets()
 
-    // The vault reopens itself right after a lock, so the screen alone can't tell one happened.
     private var locks = 0
 
     @AfterTest
@@ -60,7 +59,7 @@ class VaultGateTrustedDeviceTest {
         trustedGate()
 
         onNodeWithText(UNLOCKED).assertIsDisplayed()
-        onNodeWithText(NO_MANUAL_LOCK).assertIsDisplayed()
+        onNodeWithText(MANUAL_LOCK).assertIsDisplayed()
     }
 
     @Test

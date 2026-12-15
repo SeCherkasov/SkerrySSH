@@ -68,9 +68,6 @@ import app.skerry.ui.remote.readLockKeys
 import app.skerry.ui.remote.RemoteModifiers
 import app.skerry.ui.remote.remoteKeyEvent
 import app.skerry.ui.remote.remoteModifier
-import app.skerry.ui.terminal.SystemClipboard
-import app.skerry.ui.terminal.rememberSystemClipboard
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 import kotlin.time.TimeSource
 import kotlinx.coroutines.channels.Channel
@@ -383,44 +380,6 @@ fun VncSurface(
 
     if (interactive) {
         ClaimKeyboard(focus, screen, focused = hasFocus)
-        VncClipboardBridge(screen)
-    }
-}
-
-/**
- * Keeps the system clipboard and the remote one in step for a live session: our text is pushed once
- * when the session opens (RFB has no clipboard-request, only cut-text, so a paste on the remote host
- * needs it up front), and every ServerCutText is mirrored back.
- *
- * Both directions go through [SystemClipboard], never through Compose/AWT directly: under Wayland the
- * AWT clipboard is XWayland's, which reads back nothing and writes where no native app can paste
- * from, so the bridge was silently dead on those sessions (#282).
- */
-@Composable
-internal fun VncClipboardBridge(
-    screen: RemoteDesktopScreenState,
-    clipboard: SystemClipboard = rememberSystemClipboard(),
-) {
-    LaunchedEffect(screen, clipboard) {
-        // Not runCatching: these are suspending calls, and swallowing the cancellation of a torn
-        // down session would break structured concurrency (guidelines §3).
-        val local = try {
-            clipboard.read()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
-        local?.let { screen.onLocalClipboard(it) }
-    }
-    LaunchedEffect(screen.serverClipboard, clipboard) {
-        val text = screen.serverClipboard ?: return@LaunchedEffect
-        try {
-            clipboard.write(text)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-        }
     }
 }
 

@@ -85,9 +85,9 @@ class AcceptanceMobileViewerMenuTest {
         onNodeWithContentDescription(string(Res.string.term_header_menu)).performClick()
         // Request from the separate viewer while the host's own menu is open.
         kotlinx.coroutines.runBlocking { fixture.viewer.requestControl() }
-        onNodeWithText("Allow").performScrollTo().performClick()
+        onNodeWithText("Allow all viewers").performScrollTo().performClick()
         runOnIdle { kotlin.test.assertTrue((fixture.host.state as ShareUiState.Live).inputAllowed) }
-        onNodeWithContentDescription("Let viewers type").performScrollTo().performClick()
+        onNodeWithContentDescription("Let all viewers type").performScrollTo().performClick()
         runOnIdle { kotlin.test.assertFalse((fixture.host.state as ShareUiState.Live).inputAllowed) }
     }
 

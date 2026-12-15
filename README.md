@@ -153,7 +153,7 @@ Linux, Windows, macOS and Android are actively developed. iOS/iPadOS is deferred
 - **Device and team access:** QR-code pairing and end-to-end encrypted sharing of hosts, snippets and runbooks.
 
 Deployment, TLS and backups are covered in the [sync server guide](server/README.md).
-Use HTTPS over untrusted networks; the server needs a TLS reverse proxy.
+Use HTTPS through a TLS reverse proxy. Plain HTTP is limited to loopback on the same device.
 
 **The cryptography has not been independently audited.** See the
 [security policy and threat model](SECURITY.md) for limitations and private vulnerability reporting.
@@ -164,8 +164,10 @@ AI supports local GGUF models through llama.cpp and OpenAI-compatible endpoints 
 API key. **The default host policy allows local models only.** Cloud requests go directly to the
 configured provider when the host policy permits them.
 
-**The session assistant includes the last two command outputs by default.** Set the context
-selector to zero to omit them. Suggested commands require confirmation before execution;
+Provider settings and API keys stay in the encrypted vault on each device. Update all clients and rotate any key previously synced. Older encrypted copies can remain on the server.
+
+**Recent command output is off by default.** Choose how many outputs to include. Explain sends the selected output.
+Suggested commands require confirmation before execution;
 risky commands require an additional confirmation.
 
 <details>

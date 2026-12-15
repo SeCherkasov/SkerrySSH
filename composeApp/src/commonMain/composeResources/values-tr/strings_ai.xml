@@ -9,7 +9,7 @@
     <string name="assistant_context_chip">bağlam: %1$d</string>
     <string name="assistant_context_title">GÖNDERİLECEK SON ÇIKTILAR</string>
     <string name="assistant_context_off">Kapalı</string>
-    <string name="assistant_policy_note">Yıkıcı komutlar siz tıklamadan asla çalıştırılmaz. Gönderilen bağlam: yalnızca komut çıktısı — anahtar yok, kasa yok.</string>
+    <string name="assistant_policy_note">Son çıktılar varsayılan olarak gönderilmez. Çıktı göndermek için bağlamı seçin; “Açıkla” seçilen çıktıyı gönderir. Çıktılar gizli bilgiler içerebilir. Komutlar yalnızca tıkladığınızda çalışır.</string>
     <string name="assistant_run">Oturumda çalıştır</string>
     <string name="assistant_run_anyway">Yine de çalıştır</string>
     <string name="assistant_confirm_run">Çalıştırmayı onayla</string>

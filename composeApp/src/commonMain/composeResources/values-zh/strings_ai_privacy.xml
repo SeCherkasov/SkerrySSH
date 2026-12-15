@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_ai_device_local_notice">AI 设置和 API 密钥在此设备上加密保存，不会同步。已有密钥会保留。旧版本可能已同步加密副本，这些副本仍保留在服务器上。请更新所有设备；如果密钥曾经同步，请在服务提供商处更换密钥。</string>
+</resources>

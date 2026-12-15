@@ -1,6 +1,7 @@
 package app.skerry.server.auth
 
 import app.skerry.server.config.ServerConfig
+import app.skerry.server.db.WebSession
 import com.auth0.jwt.JWT
 import com.auth0.jwt.JWTVerifier
 import com.auth0.jwt.algorithms.Algorithm
@@ -41,10 +42,13 @@ class TokenService(private val config: ServerConfig, private val clock: () -> Lo
     }
 
     fun issueAccess(accountId: String, deviceId: String, generation: Long): String =
-        issue(accountId, deviceId, generation, TYPE_ACCESS, config.accessTokenTtlSeconds)
+        issue(accountId, deviceId, generation, TYPE_ACCESS, browserTtl(deviceId, config.accessTokenTtlSeconds, 300))
 
     fun issueRefresh(accountId: String, deviceId: String, generation: Long): String =
-        issue(accountId, deviceId, generation, TYPE_REFRESH, config.refreshTokenTtlSeconds)
+        issue(accountId, deviceId, generation, TYPE_REFRESH, browserTtl(deviceId, config.refreshTokenTtlSeconds, 3600))
+
+    private fun browserTtl(deviceId: String, configured: Long, maximum: Long): Long =
+        if (deviceId == WebSession.DEVICE_ID) minOf(configured, maximum) else configured
 
     private fun issue(accountId: String, deviceId: String, generation: Long, type: String, ttlSeconds: Long): String {
         val now = clock()

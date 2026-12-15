@@ -152,7 +152,7 @@
     <string name="settings_security_biometric">生物识别解锁</string>
     <string name="settings_security_biometric_desc">用生物识别代替主密码。</string>
     <string name="settings_security_trusted_device">信任此设备</string>
-    <string name="settings_security_trusted_device_desc">通过系统密钥环打开保险库，无需主密码。自动锁定关闭；任何以你的身份登录系统的人都能进入。</string>
+    <string name="settings_security_trusted_device_desc">每次启动时，系统密钥环会为使用你账户登录的任何人打开保险库。自动锁定已关闭。手动锁定后，在重启前需要密码。</string>
     <string name="settings_security_trusted_device_missing">未找到系统密钥环。</string>
     <string name="settings_security_trusted_device_confirm">请输入主密码。此后系统密钥环会为任何以你的身份登录的人打开保险库。</string>
     <string name="settings_security_trusted_device_confirm_button">信任</string>
@@ -278,14 +278,14 @@
     <string name="settings_trash_subtitle">已删除的主机、凭据、代码片段和隧道。</string>
     <string name="settings_trash_title">回收站</string>
     <string name="settings_trash_empty">回收站为空</string>
-    <string name="settings_trash_empty_hint">已删除的主机、凭据、代码片段和隧道会保留在这里，30 天后彻底清除。</string>
+    <string name="settings_trash_empty_hint">打开保险库时，Skerry 会清理加密回收站中超过 30 天的记录。备份中可能仍有副本。</string>
     <string name="settings_trash_restore">恢复</string>
     <string name="settings_trash_forget">永久删除</string>
     <string name="settings_trash_empty_all">清空回收站</string>
     <string name="settings_trash_days_left">剩余 %1$d 天</string>
     <string name="settings_trash_gone">该条目已不在回收站中</string>
-    <string name="settings_trash_confirm_forget">永久删除“%1$s”？此操作无法撤销。</string>
-    <string name="settings_trash_confirm_empty">清空回收站？其中的内容将被永久删除。</string>
+    <string name="settings_trash_confirm_forget">永久删除“%1$s”？此操作无法撤销。 备份和离线设备可能保留副本。请在源头撤销已泄露的凭据。</string>
+    <string name="settings_trash_confirm_empty">清空回收站？其中的内容将被永久删除。 备份和离线设备可能保留副本。请在源头撤销已泄露的凭据。</string>
     <string name="settings_trash_kind_host">主机</string>
     <string name="settings_trash_kind_credential">凭据</string>
     <string name="settings_trash_kind_snippet">代码片段</string>

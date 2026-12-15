@@ -90,8 +90,6 @@ fun VncTouchSurface(screen: RemoteDesktopScreenState, modifier: Modifier = Modif
         if (interactive) Canvas(Modifier.fillMaxSize()) { drawTouchCursor(screen, pad) }
         if (screen.showStats) RemoteStatsOverlay(screen, Modifier.align(Alignment.TopStart))
     }
-
-    if (interactive) VncClipboardBridge(screen)
 }
 
 /** The remote cursor at the trackpad's position: the server's sprite, or our own arrow if it sent none. */

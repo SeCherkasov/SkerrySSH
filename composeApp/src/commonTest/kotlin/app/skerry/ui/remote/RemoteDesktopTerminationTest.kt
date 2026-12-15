@@ -53,7 +53,9 @@ class RemoteDesktopTerminationTest {
         val controller = RemoteDesktopController(this) { CoroutineScope(StandardTestDispatcher(testScheduler)) }
         controller.connect { session }
         advanceUntilIdle()
-        assertIs<RemoteDesktopUiState.Connected>(controller.uiState).screen.onLocalClipboard("text")
+        val screen = assertIs<RemoteDesktopUiState.Connected>(controller.uiState).screen
+        screen.toggleClipboardShared()
+        screen.onLocalClipboard("text")
         advanceUntilIdle()
 
         assertIs<RemoteDesktopUiState.Disconnected>(controller.uiState)
@@ -65,9 +67,8 @@ class RemoteDesktopTerminationTest {
         val updates = MutableSharedFlow<RemoteDesktopUpdate>()
         val session = FakeRemoteDesktop(updates = updates)
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
-        val received = mutableListOf<String>()
         try {
-            val screen = RemoteDesktopScreenState(session, scope, onClipboard = { received += it })
+            val screen = RemoteDesktopScreenState(session, scope, clipboardSharedInitial = true)
             updates.emit(RemoteDesktopUpdate.Closed(true, "logged off"))
             screen.onPointer(1, 0, 1)
             screen.onKey(RemoteKeyEvent(1, 1), true)
@@ -78,7 +79,7 @@ class RemoteDesktopTerminationTest {
             assertTrue(session.pointers.isEmpty())
             assertTrue(session.keys.isEmpty())
             assertTrue(session.clipboard.isEmpty())
-            assertTrue(received.isEmpty())
+            assertEquals(null, screen.serverClipboard)
             assertEquals(RemoteDesktopUpdate.Closed(true, "logged off"), screen.close.value)
         } finally {
             scope.cancel()

@@ -32,11 +32,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The clipboard menu shows what the remote machine last put on its clipboard. On VNC that string is
- * already on the local clipboard by the time the menu opens — `VncClipboardBridge` mirrors it as it
- * arrives — so this preview is not a gate: it is the user's one look at what they are carrying, and
- * it has to read as the string that was copied. A right-to-left override in it would reverse the
- * tail of the line while the text underneath crossed unchanged.
+ * The clipboard preview draws the remote string safely before an explicit Copy here action.
+ * A right-to-left override must not reverse the tail while the copied text crosses unchanged.
  *
  * `ui/design/UntrustedText.sanitizeServerText` is what the app already draws foreign text through.
  */
@@ -147,7 +144,7 @@ private fun withClipboard(
     val scope = CoroutineScope(UnconfinedTestDispatcher())
     val updates = MutableSharedFlow<RemoteDesktopUpdate>(replay = 1)
     updates.tryEmit(RemoteDesktopUpdate.ClipboardText(text))
-    val screen = RemoteDesktopScreenState(FakeRemoteDesktop(updates = updates), scope)
+    val screen = RemoteDesktopScreenState(FakeRemoteDesktop(updates = updates), scope, clipboardSharedInitial = true)
     try {
         runComposeUiTest {
             setContent {

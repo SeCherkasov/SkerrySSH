@@ -26,7 +26,7 @@ goals verified by the project's own tests, not by a third-party audit.
 ## Cryptography overview
 
 - **Vault (at rest)**: the master password is stretched with Argon2id
-  (m=64 MiB, t=3, p=4); records are encrypted with XChaCha20-Poly1305 (libsodium).
+  (m=64 MiB, t=3, p=1); records are encrypted with XChaCha20-Poly1305 (libsodium).
   The master password and derived keys never leave the device.
 - **Sync (optional, self-hosted)**: authKey/dataKey split; the server stores only
   ciphertext (the wrapped `dataKey`, encrypted records) and sync metadata. Clients
@@ -36,6 +36,16 @@ goals verified by the project's own tests, not by a third-party audit.
   cannot read shared records.
 - **AI**: per-host policies control whether anything may be sent to a cloud provider;
   see [AI and privacy](README.md#ai-and-privacy) in the README.
+
+## Record metadata
+
+Record IDs, types, sizes, timestamps, device IDs and deletion flags are visible.
+On unlock the vault re-seals readable legacy SSH pins and terminal histories with
+keyed identifiers. Update all clients and the server together. Older clients still
+use the original addresses and may retain obsolete trust decisions. Upgraded clients
+merge authenticated legacy pins by version and device ID and retain revocation
+markers to prevent an old copy from restoring a deleted pin. Historical server
+records and backups can still contain the original addresses.
 
 ## Transport (self-hosted sync server)
 
@@ -54,13 +64,21 @@ What is and isn't protected without TLS:
   man-in-the-middle can steal a session token. The admin token also crosses the wire in the
   clear on the admin endpoints.
 
-Direct LAN sync over `http://` (no proxy) is a supported, deliberate mode for a home network
-you trust — the Vaultwarden model — but the clients still warn on an `http://` URL. Use
-`https://` for anything reachable from an untrusted network.
+Clients require HTTPS and WSS for sync, sharing and AI providers outside loopback,
+including saved connections. Use the final endpoint directly, without redirects.
+Keep the operator console behind an administrative access boundary.
 
 If the server sits behind a reverse proxy, set `SKERRY_TRUSTED_PROXIES` to the proxy's IP so
 per-IP rate limits key on the real client address (from `X-Forwarded-For`) instead of the
 proxy's — see `server/.env.example`.
+
+## Data retention
+
+Disabling a sync category stops transfers and leaves prior copies in place.
+Encrypted trash expires after 30 days, with cleanup when the vault opens.
+Deletion markers, offline copies and backups have separate lifetimes. TOML exports
+are plaintext and must be removed separately. The local security log keeps up to
+50 events in plaintext. Revoke exposed credentials at their source.
 
 ## Threat model
 
@@ -68,7 +86,7 @@ Skerry is designed to protect against:
 
 - **Theft of data at rest** — the vault is encrypted; without the master password the
   data is unreadable (assuming a strong master password).
-- **A compromised or curious sync server** — the server only ever sees ciphertext and
+- **A compromised or curious sync server** — the server sees ciphertext, metadata and
   an SRP-6a verifier; it cannot decrypt vault records or recover the password.
 - **Network eavesdropping on sync credentials** — SRP-6a never transmits the password.
 

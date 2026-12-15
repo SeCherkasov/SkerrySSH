@@ -23,6 +23,17 @@ class IonspinVaultCryptoTest {
 
     private val crypto: VaultCrypto = IonspinVaultCrypto()
 
+    @Test
+    fun matchesArgon2idVersion19SingleLane() = cryptoTest {
+        // Independent libargon2 reference with t=3, m=65536 KiB, p=1 and a 32-byte output.
+        val key = crypto.deriveMasterKey("skerry-test-vector".toCharArray(), ByteArray(16) { it.toByte() })
+        try {
+            assertEquals("9a6acbfb63445f25ae0df84882edde354f7fc8f3bac1ca6387153a9999462a4a", key.bytes.toHexString())
+        } finally {
+            key.bytes.fill(0)
+        }
+    }
+
     /** Ensures libsodium is initialized before the test body; init is idempotent. */
     private fun cryptoTest(block: suspend () -> Unit): TestResult = runTest {
         initializeVaultCrypto()

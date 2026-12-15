@@ -1,10 +1,21 @@
-# Docker build context of the sync server: exclude artifacts and caches, keep sources + wrapper.
-.git
-.gradle
-.kotlin
-.idea
-**/build
-*.db
-*.db-journal
-local.properties
-docs
+# Allow only the server build inputs into the builder, even when building a dirty checkout.
+**
+!gradlew
+!build.gradle.kts
+!settings.gradle.kts
+!gradle.properties
+!gradle/libs.versions.toml
+!gradle/wrapper/gradle-wrapper.jar
+!gradle/wrapper/gradle-wrapper.properties
+!server/build.gradle.kts
+!server/src/main/**
+!sync-wire/build.gradle.kts
+!sync-wire/src/main/**
+**/.env*
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.pem
+**/*.key
+**/*.db*
+**/local.properties

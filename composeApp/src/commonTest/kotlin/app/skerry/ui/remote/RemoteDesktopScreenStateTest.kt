@@ -209,7 +209,7 @@ class RemoteDesktopScreenStateTest {
     fun pointer_key_and_clipboard_are_forwarded() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val session = FakeRemoteDesktop()
-        val screen = RemoteDesktopScreenState(session, scope)
+        val screen = RemoteDesktopScreenState(session, scope, clipboardSharedInitial = true)
 
         screen.onPointer(5, 7, 0b001)
         screen.onKey(RemoteKeyEvent(keySym = 0xFF0DL, scancode = 0x1C), down = true)
@@ -242,15 +242,12 @@ class RemoteDesktopScreenStateTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val updates = MutableSharedFlow<RemoteDesktopUpdate>(extraBufferCapacity = 8)
         val session = FakeRemoteDesktop(updates = updates)
-        val pasted = mutableListOf<String>()
-        val screen = RemoteDesktopScreenState(session, scope, onClipboard = { pasted += it })
+        val screen = RemoteDesktopScreenState(session, scope)
 
-        screen.toggleClipboardShared()
         screen.onLocalClipboard("secret")
         updates.emit(RemoteDesktopUpdate.ClipboardText("from the server"))
 
         assertTrue(session.clipboard.isEmpty())
-        assertTrue(pasted.isEmpty())
         // Nothing of the remote clipboard is kept either — the panel would otherwise show text the
         // user has just said should not leave the remote machine.
         assertNull(screen.serverClipboard)
@@ -293,16 +290,15 @@ class RemoteDesktopScreenStateTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val updates = MutableSharedFlow<RemoteDesktopUpdate>(extraBufferCapacity = 8)
         val session = FakeRemoteDesktop(updates = updates)
-        val pasted = mutableListOf<String>()
-        val screen = RemoteDesktopScreenState(session, scope, onClipboard = { pasted += it })
+        val screen = RemoteDesktopScreenState(session, scope)
 
+        screen.toggleClipboardShared()
         screen.toggleClipboardShared()
         screen.toggleClipboardShared()
         screen.onLocalClipboard("mine")
         updates.emit(RemoteDesktopUpdate.ClipboardText("theirs"))
 
         assertEquals("mine", session.clipboard.single())
-        assertEquals("theirs", pasted.single())
         assertEquals("theirs", screen.serverClipboard)
         scope.cancel()
     }
@@ -311,7 +307,7 @@ class RemoteDesktopScreenStateTest {
     fun turning_sharing_off_retracts_the_text_that_already_crossed() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val updates = MutableSharedFlow<RemoteDesktopUpdate>(extraBufferCapacity = 8)
-        val screen = RemoteDesktopScreenState(FakeRemoteDesktop(updates = updates), scope)
+        val screen = RemoteDesktopScreenState(FakeRemoteDesktop(updates = updates), scope, clipboardSharedInitial = true)
 
         updates.emit(RemoteDesktopUpdate.ClipboardText("from the server"))
         assertEquals("from the server", screen.serverClipboard)
@@ -694,15 +690,14 @@ class RemoteDesktopScreenStateTest {
     }
 
     @Test
-    fun server_clipboard_reaches_the_callback() = runTest {
+    fun server_clipboard_is_kept_for_explicit_copy() = runTest {
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         val updates = MutableSharedFlow<RemoteDesktopUpdate>(extraBufferCapacity = 8)
         val session = FakeRemoteDesktop(updates = updates)
-        val received = mutableListOf<String>()
-        RemoteDesktopScreenState(session, scope, onClipboard = { received += it })
+        val screen = RemoteDesktopScreenState(session, scope, clipboardSharedInitial = true)
 
         updates.emit(RemoteDesktopUpdate.ClipboardText("copied"))
-        assertEquals("copied", received.single())
+        assertEquals("copied", screen.serverClipboard)
         scope.cancel()
     }
 

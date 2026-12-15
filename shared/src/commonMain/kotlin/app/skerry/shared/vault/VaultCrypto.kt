@@ -37,7 +37,7 @@ class DataKey internal constructor(internal val bytes: ByteArray) {
 /**
  * Crypto primitives for the local zero-knowledge vault. The implementation is platform-specific (on
  * JVM: libsodium via bindings), so the interface lives in the core while strength parameters
- * (Argon2id m=64MiB/t=3/p=4) and cipher (XChaCha20-Poly1305) are implementation details, not part
+ * (Argon2id m=64MiB/t=3/p=1) and cipher (XChaCha20-Poly1305) are implementation details, not part
  * of the contract. The same key hierarchy is reused by Phase 2's E2E sync.
  *
  * Error convention: [unwrapDataKey] and [open] return `null` **only** on an AEAD tag check failure

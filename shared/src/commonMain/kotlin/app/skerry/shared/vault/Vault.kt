@@ -104,15 +104,18 @@ interface Vault {
      */
     fun exportDataKey(): DataKey?
 
+    /** Stable opaque address for a private identity. Implementations must never persist the input as an id. */
+    fun privateRecordId(type: RecordType, identity: String): String = error("private records unsupported")
+
     /**
      * Adopts the account key onto disk (Phase A sync): if [newDataKey] differs from
      * the current one, rewraps it under [password] (fresh salt) and rewrites the metadata+file — the
      * device then unlocks the vault with this password and reads synced records even after a
      * restart, without signing in again. If the key matches the current one (the primary device
      * reconnecting with its own key) it's a **no-op**: metadata and password are left untouched to
-     * avoid accidentally changing the vault password. Existing records are left as-is (they become
-     * unreadable under the old key — this is local data of the joining device; synced records arrive
-     * again via pull). Requires an unlocked vault. The implementation wipes [password] and takes
+     * avoid accidentally changing the vault password. Device-local AI settings are re-sealed under
+     * the new key. Other records keep their old ciphertext and synced records arrive again via
+     * pull. Requires an unlocked vault. The implementation wipes [password] and takes
      * ownership of [newDataKey]. Returns `true` if the key was adopted (changed), `false` otherwise.
      */
     fun adoptDataKey(newDataKey: DataKey, password: CharArray): Boolean

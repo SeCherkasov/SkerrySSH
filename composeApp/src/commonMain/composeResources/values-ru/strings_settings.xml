@@ -152,7 +152,7 @@
     <string name="settings_security_biometric">Разблокировка по биометрии</string>
     <string name="settings_security_biometric_desc">Биометрия вместо мастер-пароля.</string>
     <string name="settings_security_trusted_device">Доверять этому устройству</string>
-    <string name="settings_security_trusted_device_desc">Хранилище открывается через системную связку ключей, без мастер-пароля. Автоблокировка выключена; войдёт любой, кто вошёл в систему под вами.</string>
+    <string name="settings_security_trusted_device_desc">При каждом запуске системная связка ключей открывает хранилище всем, кто вошёл под вашей учётной записью. Автоблокировка отключена. Ручная блокировка требует пароль до перезапуска.</string>
     <string name="settings_security_trusted_device_missing">Системная связка ключей не найдена.</string>
     <string name="settings_security_trusted_device_confirm">Введите мастер-пароль. Дальше хранилище открывает системная связка ключей — любому, кто вошёл под вами.</string>
     <string name="settings_security_trusted_device_confirm_button">Доверять</string>
@@ -278,14 +278,14 @@
     <string name="settings_trash_subtitle">Удалённые хосты, учётные данные, сниппеты и туннели.</string>
     <string name="settings_trash_title">Корзина</string>
     <string name="settings_trash_empty">Корзина пуста</string>
-    <string name="settings_trash_empty_hint">Удалённые хосты, учётные данные, сниппеты и туннели попадают сюда и стираются окончательно через 30 дней.</string>
+    <string name="settings_trash_empty_hint">При открытии хранилища Skerry очищает зашифрованную корзину от записей старше 30 дней. В резервных копиях они могут остаться.</string>
     <string name="settings_trash_restore">Восстановить</string>
     <string name="settings_trash_forget">Удалить навсегда</string>
     <string name="settings_trash_empty_all">Очистить корзину</string>
     <string name="settings_trash_days_left">осталось %1$d дн.</string>
     <string name="settings_trash_gone">Этой записи больше нет в корзине</string>
-    <string name="settings_trash_confirm_forget">Удалить «%1$s» навсегда? Отменить будет нельзя.</string>
-    <string name="settings_trash_confirm_empty">Очистить корзину? Всё её содержимое будет удалено навсегда.</string>
+    <string name="settings_trash_confirm_forget">Удалить «%1$s» навсегда? Отменить будет нельзя. Копии могут остаться в резервных копиях и на автономных устройствах. Отзовите раскрытые ключи у поставщика.</string>
+    <string name="settings_trash_confirm_empty">Очистить корзину? Всё её содержимое будет удалено навсегда. Копии могут остаться в резервных копиях и на автономных устройствах. Отзовите раскрытые ключи у поставщика.</string>
     <string name="settings_trash_kind_host">Хост</string>
     <string name="settings_trash_kind_credential">Учётные данные</string>
     <string name="settings_trash_kind_snippet">Сниппет</string>

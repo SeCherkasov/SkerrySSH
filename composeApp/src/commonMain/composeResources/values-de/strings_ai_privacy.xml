@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_ai_device_local_notice">KI-Einstellungen und API-Schlüssel bleiben auf diesem Gerät verschlüsselt und werden nicht synchronisiert. Vorhandene Schlüssel bleiben erhalten. Ältere Versionen haben möglicherweise verschlüsselte Kopien synchronisiert, die auf dem Server verbleiben. Aktualisiere alle Geräte; ersetze zuvor synchronisierte Schlüssel beim Anbieter.</string>
+</resources>

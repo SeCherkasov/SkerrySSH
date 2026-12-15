@@ -41,6 +41,7 @@ class RemoteDesktopReconnectTest {
             advanceUntilIdle()
             val screen = assertIs<RemoteDesktopUiState.Connected>(controller.uiState).screen
             screen.toggleClipboardShared()
+            screen.toggleClipboardShared()
             screen.toggleViewOnly()
             updates.emit(RemoteDesktopUpdate.Closed(false))
             advanceUntilIdle()

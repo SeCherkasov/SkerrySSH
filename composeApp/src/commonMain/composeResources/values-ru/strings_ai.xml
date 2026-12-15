@@ -9,7 +9,7 @@
     <string name="assistant_context_chip">контекст: %1$d</string>
     <string name="assistant_context_title">СКОЛЬКО ВЫВОДОВ ОТПРАВЛЯТЬ</string>
     <string name="assistant_context_off">Выкл.</string>
-    <string name="assistant_policy_note">Разрушающие команды не выполняются без вашего клика. В контекст уходит только вывод команд — без ключей и хранилища.</string>
+    <string name="assistant_policy_note">Вывод команд по умолчанию не отправляется. Выберите контекст для отправки вывода; «Объяснить» отправляет выбранный вывод. В нём могут быть секреты. Команды запускаются только по вашему клику.</string>
     <string name="assistant_run">Выполнить</string>
     <string name="assistant_run_anyway">Всё равно выполнить</string>
     <string name="assistant_confirm_run">Подтвердить</string>

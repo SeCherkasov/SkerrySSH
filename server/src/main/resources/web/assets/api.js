@@ -13,6 +13,17 @@
 */
 
 const SESSION_KEY = "skerry.web.session";
+// Only account sign-out notices cross tabs. Credentials stay in each tab's sessionStorage.
+const signOutChannel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("skerry.web.signout");
+let sessionRevision = 0;
+if (signOutChannel) signOutChannel.onmessage = event => {
+  const notice = event.data;
+  if (notice && notice.type === "signout" && typeof notice.accountId === "string" &&
+      notice.accountId === accountId()) {
+    storeSession(null);
+    onSignedOut();
+  }
+};
 
 /** Thrown for anything the caller has to show: [status] is 0 when the server never answered. */
 class ApiError extends Error {
@@ -33,7 +44,8 @@ function session() {
     return null;
   }
 }
-function storeSession(value) {
+function storeSession(value, renewed = false) {
+  if (!renewed) sessionRevision++;
   if (value) sessionStorage.setItem(SESSION_KEY, JSON.stringify(value));
   else sessionStorage.removeItem(SESSION_KEY);
 }
@@ -73,6 +85,7 @@ async function request(path, init) {
  * would otherwise rotate the refresh token four times and race itself into a signed-out state.
  */
 let refreshing = null;
+let refreshingRevision = -1;
 
 /**
  * True when the token pair was renewed, false when the server refused the refresh token itself —
@@ -84,9 +97,11 @@ let refreshing = null;
  * app's own client draws between a dead session and a failed attempt to renew one.
  */
 function refreshSession() {
-  if (refreshing) return refreshing;
+  if (refreshing && refreshingRevision === sessionRevision) return refreshing;
   const current = session();
-  refreshing = (async () => {
+  const revision = sessionRevision;
+  refreshingRevision = revision;
+  const pending = (async () => {
     if (!current) return false;
     const response = await request("/auth/refresh", {
       method: "POST",
@@ -100,31 +115,41 @@ function refreshSession() {
       console.error("refresh answered " + response.status + " without a token pair");
       throw new ApiError(response.status);
     }
-    storeSession({ accountId: current.accountId, ...tokens });
+    if (revision !== sessionRevision) return false;
+    storeSession({ accountId: current.accountId, ...tokens }, true);
     return true;
-  })().finally(() => { refreshing = null; });
-  return refreshing;
+  })().finally(() => { if (refreshing === pending) refreshing = null; });
+  refreshing = pending;
+  return pending;
 }
 
 async function authRequest(path, init, retry) {
   const current = session();
   if (!current) { onSignedOut(); throw new ApiError(401); }
+  const revision = sessionRevision;
   const response = await request(path, {
     ...init,
     headers: { ...(init || {}).headers, Authorization: "Bearer " + current.accessToken },
   });
+  if (revision !== sessionRevision) throw new ApiError(401);
   if (response.status === 401) {
     // One refresh, then the sign-in screen: a second 401 means the device was revoked or the
     // refresh token is dead, and retrying past that is a loop, not resilience. A refresh that
     // failed for its own reason throws from here instead, leaving the stored pair alone — only a
     // refused refresh token clears the session below.
-    if (retry && await refreshSession()) return authRequest(path, init, false);
-    signOutAccount();
+    if (retry) {
+      const renewed = await refreshSession();
+      if (revision !== sessionRevision) throw new ApiError(401);
+      if (renewed) return authRequest(path, init, false);
+    }
+    if (accountId() === current.accountId) signOutAccount();
     onSignedOut();
     throw new ApiError(401);
   }
   if (!response.ok) throw new ApiError(response.status);
-  return body(response);
+  const result = await body(response);
+  if (revision !== sessionRevision) throw new ApiError(401);
+  return result;
 }
 
 const authGet = path => authRequest(path, undefined, true);
@@ -142,7 +167,11 @@ async function webLogin(id, password) {
   storeSession({ accountId: id, ...tokens });
 }
 
-const signOutAccount = () => storeSession(null);
+function signOutAccount() {
+  const id = accountId();
+  storeSession(null);
+  if (id && signOutChannel) signOutChannel.postMessage({ type: "signout", accountId: id });
+}
 
 // --- operator zone ---
 

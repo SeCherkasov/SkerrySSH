@@ -249,9 +249,7 @@ val LocalRunbookRunner: ProvidableCompositionLocal<RunbookRunner?> = staticCompo
 val LocalUserActivity: ProvidableCompositionLocal<() -> Unit> = staticCompositionLocalOf { {} }
 
 /**
- * Whether a manual vault lock is offered (title bar, shortcut, its Settings row). `false` on a trusted
- * device (issue #398): the vault opens again by itself the moment it locks, so a lock would only
- * close every session. Provided by [app.skerry.ui.vault.VaultGate].
+ * Whether the shell offers manual locking in the title bar, shortcuts and Settings.
  */
 val LocalManualLockOffered: ProvidableCompositionLocal<Boolean> = compositionLocalOf { true }
 

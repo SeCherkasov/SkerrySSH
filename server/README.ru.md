@@ -29,7 +29,8 @@ Vaultwarden). Сервер хранит **только шифротекст** �
 
 ```bash
 docker run -d --name skerry-sync \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
+  -e SKERRY_MAX_ACCOUNTS=1 \
   -e SKERRY_JWT_SECRET="$(openssl rand -base64 48)" \
   -e SKERRY_ADMIN_TOKEN="$(openssl rand -hex 16)" \
   -v skerry-data:/data \
@@ -47,6 +48,8 @@ export SKERRY_JWT_SECRET="$(openssl rand -base64 48)"
 export SKERRY_ADMIN_TOKEN="$(openssl rand -hex 16)"
 docker compose up -d --build
 ```
+
+В Compose по умолчанию доступна одна регистрация. Создайте аккаунт владельца локально, задайте `SKERRY_REGISTRATION=closed` и пересоздайте сервис до публикации. Существующие аккаунты сохраняют доступ. При обновлении задайте `SKERRY_MAX_ACCOUNTS` явно для многопользовательской регистрации (0 снимает лимит). В `SKERRY_TRUSTED_PROXIES` указывайте только адреса своих прокси. Следите за свободным местом с учётом резервных копий.
 
 В обоих вариантах сервер поднимется на `http://localhost:8080`. Данные — в томе
 `skerry-data` (SQLite). Переключение на PostgreSQL — раскомментируйте сервис `db` и
@@ -364,9 +367,7 @@ server {
 Привяжите сервер к loopback (`SKERRY_HOST=127.0.0.1`), чтобы 8080 не торчал в сеть в обход
 прокси.
 
-> **Self-host в локальной сети без TLS** — допустимый осознанный выбор: трафик E2E-зашифрован,
-> метаданные остаются в доверенной LAN. Android-клиент разрешает cleartext
-> (`network_security_config.xml`). Как только хост доступен извне — ставьте TLS.
+> Даже в локальной сети клиентам нужен HTTPS. HTTP допустим только на петлевом интерфейсе. Ограничьте доступ к консоли оператора сетью администрирования.
 
 ## Тесты
 

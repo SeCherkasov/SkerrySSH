@@ -33,6 +33,7 @@ import app.skerry.ui.ai.AiChatBubble
 import app.skerry.ui.ai.AiChatError
 import app.skerry.ui.ai.AiQuickChatHeader
 import app.skerry.ui.ai.byokHintMessage
+import app.skerry.shared.io.ServiceTransportPolicy
 import app.skerry.ui.ai.isInsecureAiEndpoint
 import app.skerry.ui.ai.rememberByokModelState
 import app.skerry.ui.app.DesktopDesignState
@@ -181,8 +182,7 @@ private fun DesktopByokFields(ai: app.skerry.ui.ai.AiAssistantController) {
             onChange = byok::onEndpointChange,
         )
     }
-    // http:// sends the API key and prompt (with secrets under Permissive) in cleartext; warn,
-    // except for localhost where cleartext is intentional for a local proxy.
+    // Explain why a non-TLS endpoint cannot be saved or contacted.
     if (isInsecureAiEndpoint(byok.baseUrl)) {
         Txt(
             stringResource(Res.string.sync_insecure_url_warning),
@@ -245,13 +245,13 @@ private fun DesktopByokFields(ai: app.skerry.ui.ai.AiAssistantController) {
         PrimaryButton(stringResource(Res.string.settings_save), onClick = {
             ai.save(byok.key, byok.model, byok.baseUrl)
             byok.markSaved()
-        })
+        }, enabled = ServiceTransportPolicy.allowsHttp(byok.baseUrl.trim()))
         ChipButton(
             if (byok.refreshing) stringResource(Res.string.settings_ai_refreshing) else stringResource(Res.string.settings_ai_refresh_models),
             color = Skerry.colors.cyan,
             onClick = byok::refresh,
             // Local proxies (Ollama, LM Studio, …) take no API key — an endpoint alone is enough.
-            enabled = byok.baseUrl.isNotBlank() && !byok.refreshing,
+            enabled = ServiceTransportPolicy.allowsHttp(byok.baseUrl.trim()) && !byok.refreshing,
         )
         val hint = byok.hint
         if (hint != null) {

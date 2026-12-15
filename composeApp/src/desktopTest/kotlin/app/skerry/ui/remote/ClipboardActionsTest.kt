@@ -14,13 +14,22 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The two buttons of the clipboard menu move text by hand, and they have to move it through the same
- * clipboard the automatic bridge uses: a Compose/AWT write would land in XWayland while "Send mine"
- * read back through `wl-paste`, so the menu would hand the remote host older text than the one it
- * had just been told it copied (#282).
+ * The two explicit clipboard actions use the same system clipboard in both directions. A
+ * Compose/AWT write would land in XWayland while Send mine reads through wl-paste (#282).
  */
 @OptIn(ExperimentalTestApi::class)
 class ClipboardActionsTest {
+
+    @Test
+    fun `disabled clipboard actions neither read nor write the system clipboard`() =
+        withActions(FakeSystemClipboard(refusesRead = true), enabled = false) { session, actions, system, noted ->
+            actions.sendMine()
+            actions.copyHere("remote text")
+            waitForIdle()
+            assertTrue(system.writes.isEmpty(), "Copy here bypassed the clipboard opt-in")
+            assertTrue(session.clipboard.isEmpty())
+            assertTrue(!noted(), "Send mine read the clipboard while disabled")
+        }
 
     @Test
     fun `Copy here puts the remote string on the system clipboard`() = withActions { _, actions, system, _ ->
@@ -70,11 +79,12 @@ class ClipboardActionsTest {
 @OptIn(ExperimentalTestApi::class)
 private fun withActions(
     system: FakeSystemClipboard = FakeSystemClipboard(content = "local text"),
+    enabled: Boolean = true,
     body: ComposeUiTest.(FakeRemoteDesktop, ClipboardActions, FakeSystemClipboard, () -> Boolean) -> Unit,
 ) {
     val scope = CoroutineScope(Dispatchers.Unconfined)
     val session = FakeRemoteDesktop()
-    val screen = RemoteDesktopScreenState(session, scope)
+    val screen = RemoteDesktopScreenState(session, scope, clipboardSharedInitial = enabled)
     var noted = false
     lateinit var actions: ClipboardActions
     try {

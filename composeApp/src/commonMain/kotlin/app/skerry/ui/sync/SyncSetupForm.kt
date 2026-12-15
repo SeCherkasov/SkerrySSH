@@ -1,5 +1,7 @@
 package app.skerry.ui.sync
 
+import app.skerry.shared.io.ServiceTransportPolicy
+
 /**
  * Testable validation for the self-hosted sync setup form: connecting needs a server URL, an account
  * id, and a master password. The password isn't stored in the model (it lives as a CharArray in the
@@ -20,21 +22,11 @@ data class SyncSetupForm(
     /** Account id trimmed. */
     val normalizedAccountId: String get() = accountId.trim()
 
-    /**
-     * Whether the form is ready to submit: a non-empty http(s) server URL, non-empty accountId, and a
-     * non-empty password. The URL scheme is checked explicitly — to avoid sending SRP to a clearly
-     * wrong endpoint (ssh://, bare host) and to give a meaningful error before the network call.
-     */
+    /** Credentials may only go to TLS endpoints or an explicit loopback development server. */
     fun canSubmit(passwordLength: Int): Boolean =
-        passwordLength > 0 && normalizedAccountId.isNotEmpty() && isHttpUrl(normalizedServerUrl)
+        passwordLength > 0 && normalizedAccountId.isNotEmpty() &&
+            ServiceTransportPolicy.allowsHttp(normalizedServerUrl)
 
-    /**
-     * The server URL uses unencrypted `http://`. Submission isn't blocked — this is a valid mode for
-     * local testing/LAN without a TLS reverse proxy. But over `http` SRP mutual authentication and
-     * session tokens are defenseless against MITM, so the UI must show an explicit warning when this is `true`.
-     */
+    /** Keeps transport guidance visible for plaintext URLs, including local development. */
     val isInsecureUrl: Boolean get() = normalizedServerUrl.startsWith("http://")
-
-    private fun isHttpUrl(url: String): Boolean =
-        (url.startsWith("http://") || url.startsWith("https://")) && url.length > "https://".length
 }

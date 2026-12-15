@@ -104,7 +104,7 @@ class RemoteDesktopController(
         onRemoteResizeChanged: (Boolean) -> Unit,
         quality: RemoteDesktopQuality,
         onQualityChanged: (RemoteDesktopQuality) -> Unit,
-        clipboardShared: Boolean = true,
+        clipboardShared: Boolean = false,
         viewOnly: Boolean = false,
         backgroundRgb: Int? = null,
         openSession: suspend () -> RemoteDesktopSession,

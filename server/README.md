@@ -29,7 +29,8 @@ exact `<version>`, `<major.minor>`, `latest`. The server is released separately 
 
 ```bash
 docker run -d --name skerry-sync \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
+  -e SKERRY_MAX_ACCOUNTS=1 \
   -e SKERRY_JWT_SECRET="$(openssl rand -base64 48)" \
   -e SKERRY_ADMIN_TOKEN="$(openssl rand -hex 16)" \
   -v skerry-data:/data \
@@ -47,6 +48,8 @@ export SKERRY_JWT_SECRET="$(openssl rand -base64 48)"
 export SKERRY_ADMIN_TOKEN="$(openssl rand -hex 16)"
 docker compose up -d --build
 ```
+
+Compose now allows one account by default. Register the owner on loopback, set `SKERRY_REGISTRATION=closed` and recreate the service before exposing it. Existing accounts keep access. On upgrade set `SKERRY_MAX_ACCOUNTS` explicitly for multi-user signups (0 for unlimited). Set `SKERRY_TRUSTED_PROXIES` only for actual proxy peers and monitor free disk space, including backups.
 
 Either way the server comes up on `http://localhost:8080`. Data lives in the `skerry-data`
 volume (SQLite). To switch to PostgreSQL, uncomment the `db` service and the postgres
@@ -366,10 +369,7 @@ server {
 Bind the server to loopback (`SKERRY_HOST=127.0.0.1`) so port 8080 isn't reachable around the
 proxy.
 
-> **Self-hosting on a trusted LAN without TLS** is an acceptable, deliberate choice: the
-> traffic is E2E-encrypted and the metadata stays inside the LAN. The Android client allows
-> cleartext (`network_security_config.xml`). The moment the host becomes reachable from
-> outside — add TLS.
+> Clients require HTTPS even on a LAN. Use HTTP only on loopback. Restrict operator access to a private administration network.
 
 ## Tests
 

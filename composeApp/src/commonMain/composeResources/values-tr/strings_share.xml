@@ -7,7 +7,7 @@
     <string name="share_starting">Aktarıcıya bağlanılıyor…</string>
     <string name="share_live">%1$s ile paylaşılıyor</string>
     <string name="share_viewers">%1$d izleyici</string>
-    <string name="share_allow_input">İzleyiciler yazabilsin</string>
+    <string name="share_allow_input">Tüm izleyiciler yazabilsin</string>
     <string name="share_input_locked">Üretim oturumu: izleyiciler yalnızca izleyebilir</string>
     <string name="share_note">Ekip üyeleri katılıp bu terminali izleyebilir. Aktarıcı yalnızca şifreli çerçeveler taşır.</string>
     <string name="share_live_sessions">Canlı oturumlar</string>
@@ -23,10 +23,11 @@
     <string name="share_fail_server">Sunucu oturumu aktaramadı.</string>
     <string name="share_control_wants">Yazmak istiyor: %1$s</string>
     <string name="share_control_wants_unnamed">Bir izleyici yazmak istiyor</string>
-    <string name="share_grant">İzin ver</string>
+    <string name="share_grant">Tüm izleyicilere izin ver</string>
     <string name="share_deny">Reddet</string>
     <string name="share_read_only">Yalnızca görüntüleme</string>
     <string name="share_control_request">Denetim iste</string>
     <string name="share_control_asked">İstendi…</string>
     <string name="share_control_granted">Yazabilirsiniz</string>
+    <string name="share_control_scope">İzin verildiğinde, sonradan katılanlar dahil tüm izleyiciler yazabilir.</string>
 </resources>

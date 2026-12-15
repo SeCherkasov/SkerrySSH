@@ -47,10 +47,10 @@ class SyncFormsTest {
     fun `the keep-connected row reads as a checkbox with a state`() = withOfflineCoordinator { sync ->
         runForm({ SyncSetupDialog(sync, onDismiss = {}) }) {
             val label = string(Res.string.sync_keep_connected)
-            // The dialog opens with it on (the default a fresh link is offered with).
-            onNodeWithText(label).assertIsToggleable().assertIsOn().performClick()
+            // Persisting a new session requires an explicit choice.
+            onNodeWithText(label).assertIsToggleable().assertIsOff().performClick()
             waitForIdle()
-            onNodeWithText(label).assertIsOff()
+            onNodeWithText(label).assertIsOn()
         }
     }
 

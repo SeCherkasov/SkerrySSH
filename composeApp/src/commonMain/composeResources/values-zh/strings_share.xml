@@ -7,7 +7,7 @@
     <string name="share_starting">正在连接中继…</string>
     <string name="share_live">已共享给 %1$s</string>
     <string name="share_viewers">%1$d 人观看</string>
-    <string name="share_allow_input">允许观看者输入</string>
+    <string name="share_allow_input">允许所有观看者输入</string>
     <string name="share_input_locked">生产会话：观看者只能查看</string>
     <string name="share_note">团队成员可以加入并观看此终端。中继只传输加密帧。</string>
     <string name="share_live_sessions">实时会话</string>
@@ -23,10 +23,11 @@
     <string name="share_fail_server">服务器无法中继此会话。</string>
     <string name="share_control_wants">%1$s 请求输入权限</string>
     <string name="share_control_wants_unnamed">有观看者请求输入权限</string>
-    <string name="share_grant">允许</string>
+    <string name="share_grant">允许所有观看者</string>
     <string name="share_deny">拒绝</string>
     <string name="share_read_only">仅查看</string>
     <string name="share_control_request">请求控制权</string>
     <string name="share_control_asked">已发送请求</string>
     <string name="share_control_granted">可以输入</string>
+    <string name="share_control_scope">授权后，所有观看者（包括之后加入的人）都可以输入。</string>
 </resources>

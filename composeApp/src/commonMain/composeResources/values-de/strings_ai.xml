@@ -9,7 +9,7 @@
     <string name="assistant_context_chip">Kontext: %1$d</string>
     <string name="assistant_context_title">LETZTE AUSGABEN ZUM SENDEN</string>
     <string name="assistant_context_off">Aus</string>
-    <string name="assistant_policy_note">Destruktive Befehle laufen nie ohne deinen Klick. Gesendeter Kontext: nur Befehlsausgabe — keine Schlüssel, kein Tresor.</string>
+    <string name="assistant_policy_note">Aktuelle Ausgaben werden standardmäßig nicht gesendet. Wähle Kontext, um Ausgaben zu senden; „Erklären“ sendet die gewählte Ausgabe. Ausgaben können Geheimnisse enthalten. Befehle laufen erst nach deinem Klick.</string>
     <string name="assistant_run">In Sitzung ausführen</string>
     <string name="assistant_run_anyway">Trotzdem ausführen</string>
     <string name="assistant_confirm_run">Ausführung bestätigen</string>

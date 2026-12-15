@@ -7,7 +7,7 @@
     <string name="share_starting">Verbinde mit dem Relay…</string>
     <string name="share_live">Geteilt mit %1$s</string>
     <string name="share_viewers">%1$d schauen zu</string>
-    <string name="share_allow_input">Zuschauer dürfen tippen</string>
+    <string name="share_allow_input">Alle Zuschauer dürfen tippen</string>
     <string name="share_input_locked">Produktiv-Sitzung: Zuschauer können nur zusehen</string>
     <string name="share_note">Mitglieder des Teams können beitreten und dieses Terminal ansehen. Das Relay überträgt nur verschlüsselte Frames.</string>
     <string name="share_live_sessions">Live-Sitzungen</string>
@@ -23,10 +23,11 @@
     <string name="share_fail_server">Der Server konnte die Sitzung nicht weiterleiten.</string>
     <string name="share_control_wants">%1$s möchte tippen</string>
     <string name="share_control_wants_unnamed">Ein Zuschauer möchte tippen</string>
-    <string name="share_grant">Erlauben</string>
+    <string name="share_grant">Allen Zuschauern erlauben</string>
     <string name="share_deny">Ablehnen</string>
     <string name="share_read_only">Nur ansehen</string>
     <string name="share_control_request">Steuerung anfordern</string>
     <string name="share_control_asked">Angefragt…</string>
     <string name="share_control_granted">Du kannst tippen</string>
+    <string name="share_control_scope">Die Freigabe erlaubt allen Zuschauern zu tippen, auch wenn sie erst später beitreten.</string>
 </resources>

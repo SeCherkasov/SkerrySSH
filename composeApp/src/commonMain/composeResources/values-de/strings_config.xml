@@ -1,7 +1,7 @@
 <resources>
     <string name="config_title">Bibliothek als TOML</string>
     <string name="config_hint">Persönliche Hosts, Gruppen, Tunnel, Snippets und Runbooks in sechs Dateien übertragen. Zugangsdaten bleiben im Tresor.</string>
-    <string name="config_plain">Befehle, Notizen und Adressen stehen im Klartext. Prüfen Sie diese vorher auf Geheimnisse. Wählen Sie einen vertrauenswürdigen Ordner ohne frühere Exportdateien.</string>
+    <string name="config_plain">Befehle, Notizen und Adressen stehen im Klartext. Prüfen Sie diese vorher auf Geheimnisse. Wählen Sie einen vertrauenswürdigen Ordner ohne frühere Exportdateien. Exportierte Dateien bleiben beim Löschen der Originale erhalten.</string>
     <string name="config_folder">Exportordner wählen</string>
     <string name="config_export">Exportieren</string>
     <string name="config_import">Importieren</string>

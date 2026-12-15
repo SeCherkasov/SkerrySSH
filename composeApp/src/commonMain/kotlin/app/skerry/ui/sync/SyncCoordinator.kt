@@ -18,6 +18,7 @@ import app.skerry.shared.sync.InMemorySyncStateStore
 import app.skerry.shared.sync.KeyedStateStore
 import app.skerry.shared.sync.SyncSettings
 import app.skerry.shared.sync.SyncSettingsStore
+import app.skerry.shared.sync.SyncSettingsUnreadableException
 import app.skerry.shared.sync.WebAccessClient
 import app.skerry.shared.vault.MasterKey
 import app.skerry.shared.vault.RecordType
@@ -693,6 +694,9 @@ class SyncCoordinator(
             throw e
         } catch (e: SyncAccountLinker.Refused) {
             attempt.report(e.status)
+        } catch (_: SyncSettingsUnreadableException) {
+            _syncSettings.value = SyncSettings(syncHosts = false, syncSnippets = false)
+            attempt.report(SyncStatus.Failed(SyncFailureReason.SyncSettingsUnreadable))
         } catch (e: SyncException) {
             attempt.report(syncFailure(e))
         } catch (e: Exception) {
@@ -948,6 +952,9 @@ class SyncCoordinator(
      * ([DeviceLocalRecords]): nothing on the server would restore those. The one sync-capable type held
      * back is [RecordType.TEAM_PEER]: a re-pull restores a pin only if the server wants it restored, and
      * a device without its pins seals the next rotation to whatever key the server answers with (#319).
+     * The sync policy singleton also survives: deleting a valid local privacy choice would enable
+     * categories before a server without a policy returns any settings. A newer remote policy still
+     * applies first through the usual LWW merge.
      *
      * Throws whatever the clear throws — a vault locked at this moment ([Vault.clearRecords] needs an
      * unlocked one) leaves the debt standing over an un-cleared vault, which is what [reconcileOwed] reads.
@@ -979,7 +986,14 @@ class SyncCoordinator(
         // walked this device back to trusting whatever key it publishes next (#319). A stale pin costs a
         // re-confirmation; a missing one costs the confirmation itself.
         val dropped = RecordType.entries.filter { syncCapable.shouldSync(it) && it != RecordType.TEAM_PEER }
-        vault.clearRecords(dropped.toSet(), deviceLocal::survivesClear)
+        vault.transaction {
+            // A rebuild must not erase the unreadable policy and silently enable every category.
+            // This also covers old-key settings after account-key adoption: require explicit choices.
+            settingsStore.load()
+            vault.clearRecords(dropped.toSet()) { record ->
+                SyncSettingsStore.isPolicy(record.type, record.id) || deviceLocal.survivesClear(record)
+            }
+        }
         catalogRefresh.invalidateAll()
         syncState.setCursor(link.cursorKey, 0) // reactivation always full-pulls to rebuild from the server
         armedFor = link // only now, and named — see [retireDischargedDebt]
@@ -1266,6 +1280,9 @@ class SyncCoordinator(
             throw e
         } catch (e: SyncAccountLinker.Refused) {
             attempt.report(e.status)
+        } catch (_: SyncSettingsUnreadableException) {
+            _syncSettings.value = SyncSettings(syncHosts = false, syncSnippets = false)
+            attempt.report(SyncStatus.Failed(SyncFailureReason.SyncSettingsUnreadable))
         } catch (e: SyncException) {
             attempt.report(syncFailure(e))
         } catch (e: Exception) {
@@ -1278,13 +1295,22 @@ class SyncCoordinator(
     }
 
     /**
-     * Reread "what to sync" from the vault into [syncSettings]. On a locked vault the store returns
-     * default. Called automatically after a sync that pulled, and manually when showing the settings
+     * Reread "what to sync" from the vault into [syncSettings]. An unreadable policy pauses sync
+     * and presents both categories as disabled until the user saves explicit choices. Called automatically
+     * after a sync that pulled, and manually when showing the settings
      * screen (after unlock the vault value is available, whereas the flow may have started at default on
      * a locked start). Vault read (disk + AEAD) is moved off the UI thread to [scope] — ANR risk.
      */
     fun refreshSyncSettings() {
-        scope.launch { _syncSettings.value = settingsStore.load() }
+        scope.launch {
+            syncMutex.withLock {
+                try {
+                    _syncSettings.value = settingsStore.load()
+                } catch (_: SyncSettingsUnreadableException) {
+                    reportUnreadableSyncSettings()
+                }
+            }
+        }
     }
 
     /**
@@ -1303,8 +1329,6 @@ class SyncCoordinator(
         _syncSettings.value = settings
         scope.launch {
             try {
-                val reEnabled = (settings.syncHosts && !previous.syncHosts) ||
-                    (settings.syncSnippets && !previous.syncSnippets)
                 // Reset and save under the lock every cycle holds for its whole duration, and both of them
                 // inside it. Neither half is enough alone: an unlocked reset is overwritten by the tip a
                 // running cycle writes when it finishes, and a cycle that slips in between the reset and
@@ -1315,8 +1339,22 @@ class SyncCoordinator(
                 // save after the cursor reset: its localChanges wakes pushJob→runSync, which must see the
                 // already-reset cursor and do a full re-pull.
                 syncMutex.withLock {
+                    val stored = try {
+                        settingsStore.load()
+                    } catch (_: SyncSettingsUnreadableException) {
+                        null
+                    }
+                    // A fast second toggle may have seen a choice whose save is still queued.
+                    // Backfill when either the displayed or the persisted policy was off.
+                    val reEnabled = stored == null ||
+                        (settings.syncHosts && (!previous.syncHosts || !stored.syncHosts)) ||
+                        (settings.syncSnippets && (!previous.syncSnippets || !stored.syncSnippets))
                     if (reEnabled) cursorKey()?.let { syncState.setCursor(it, 0) }
                     settingsStore.save(settings)
+                    _syncSettings.value = settings
+                    if ((_status.value as? SyncStatus.Failed)?.reason == SyncFailureReason.SyncSettingsUnreadable) {
+                        parkOnConfigured()
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1416,13 +1454,15 @@ class SyncCoordinator(
         // published (tearing it down needs [opMutex], which nests outside this lock) but is inert —
         // every cycle lands here until the reconcile actually runs.
         if (reconcileOwed(s.accountId)) {
-            _status.value = SyncStatus.Failed(SyncFailureReason.ReconcileRequired)
+            reportReconcileRequired()
             return
         }
         try {
             runSyncAttempt(c, s)
         } catch (e: CancellationException) {
             throw e // don't swallow cancellation — it would break structured concurrency
+        } catch (_: SyncSettingsUnreadableException) {
+            reportUnreadableSyncSettings()
         } catch (e: SyncException) {
             // 401 mid-session = the short-TTL access token expired (15 min by default) while the
             // session stayed alive — the norm on mobile, where the process survives in background far
@@ -1441,6 +1481,8 @@ class SyncCoordinator(
                             runSyncAttempt(c, fresh)
                         } catch (e2: CancellationException) {
                             throw e2
+                        } catch (_: SyncSettingsUnreadableException) {
+                            reportUnreadableSyncSettings()
                         } catch (e2: SyncException) {
                             _status.value = syncFailure(e2)
                         } catch (e2: Exception) {
@@ -1478,6 +1520,20 @@ class SyncCoordinator(
         // A network failure is transient by nature — retry with backoff instead of leaving the status
         // parked on "Sync error" until a manual sync. One central hook: every sync cycle ends here.
         if ((_status.value as? SyncStatus.Failed)?.reason == SyncFailureReason.Network) scheduleNetworkRetry()
+    }
+
+    private fun reportReconcileRequired() {
+        try {
+            settingsStore.load()
+            _status.value = SyncStatus.Failed(SyncFailureReason.ReconcileRequired)
+        } catch (_: SyncSettingsUnreadableException) {
+            reportUnreadableSyncSettings()
+        }
+    }
+
+    private fun reportUnreadableSyncSettings() {
+        _syncSettings.value = SyncSettings(syncHosts = false, syncSnippets = false)
+        _status.value = SyncStatus.Failed(SyncFailureReason.SyncSettingsUnreadable)
     }
 
     /** The live session, the client it belongs to and their generation — always read as one. */
