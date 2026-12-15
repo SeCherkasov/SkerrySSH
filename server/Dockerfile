@@ -3,7 +3,13 @@
 
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /src
-COPY . .
+COPY gradlew gradle.properties settings.gradle.kts build.gradle.kts ./
+COPY gradle/libs.versions.toml gradle/
+COPY gradle/wrapper/ gradle/wrapper/
+COPY server/build.gradle.kts server/
+COPY server/src/main/ server/src/main/
+COPY sync-wire/build.gradle.kts sync-wire/
+COPY sync-wire/src/main/ sync-wire/src/main/
 RUN ./gradlew --no-daemon -PserverOnly :server:installDist
 
 FROM eclipse-temurin:21-jre
