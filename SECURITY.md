@@ -26,7 +26,7 @@ goals verified by the project's own tests, not by a third-party audit.
 ## Cryptography overview
 
 - **Vault (at rest)**: the master password is stretched with Argon2id
-  (m=64 MiB, t=3, p=4); records are encrypted with XChaCha20-Poly1305 (libsodium).
+  (m=64 MiB, t=3, p=1); records are encrypted with XChaCha20-Poly1305 (libsodium).
   The master password and derived keys never leave the device.
 - **Sync (optional, self-hosted)**: authKey/dataKey split; the server stores only
   ciphertext (the wrapped `dataKey`, encrypted records) and sync metadata. Clients
