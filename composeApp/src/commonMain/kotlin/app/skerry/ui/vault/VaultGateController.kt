@@ -311,8 +311,12 @@ class VaultGateController(
         }
     }
 
+    // Trust applies at launch. Returning to the password form within this gate is an explicit lock.
+    private var manuallyLocked = false
+
     /** Lock the vault and return to the unlock form. */
     fun lock() {
+        manuallyLocked = true
         vault.lock()
         error = null
         state = VaultGateState.NeedsUnlock
@@ -404,9 +408,12 @@ class VaultGateController(
      */
     private fun offersBiometricAfterCreate(): Boolean = !trustedDevice && canEnableBiometric()
 
+    private val unlockFactor: VaultBiometrics?
+        get() = if (trustedDevice && manuallyLocked) null else biometrics
+
     /** Whether biometric unlock can be offered on the unlock form (available and enabled). */
     fun canUnlockWithBiometric(): Boolean =
-        biometrics?.let { it.availability() == BiometricAvailability.Available && it.isEnabled() } == true
+        unlockFactor?.let { it.availability() == BiometricAvailability.Available && it.isEnabled() } == true
 
     /**
      * Whether enabling biometrics can be offered (hardware present, a factor enrolled, and the device
@@ -422,7 +429,7 @@ class VaultGateController(
      * "use your password" hint; cancellation stays silent. [prompt] (localized strings) comes from the UI.
      */
     suspend fun unlockWithBiometric(prompt: BiometricPrompt) {
-        val bio = biometrics ?: return
+        val bio = unlockFactor ?: return
         error = null
         biometricInFlight = true
         try {

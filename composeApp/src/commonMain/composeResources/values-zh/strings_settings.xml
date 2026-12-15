@@ -152,7 +152,7 @@
     <string name="settings_security_biometric">生物识别解锁</string>
     <string name="settings_security_biometric_desc">用生物识别代替主密码。</string>
     <string name="settings_security_trusted_device">信任此设备</string>
-    <string name="settings_security_trusted_device_desc">通过系统密钥环打开保险库，无需主密码。自动锁定关闭；任何以你的身份登录系统的人都能进入。</string>
+    <string name="settings_security_trusted_device_desc">每次启动时，系统密钥环会为使用你账户登录的任何人打开保险库。自动锁定已关闭。手动锁定后，在重启前需要密码。</string>
     <string name="settings_security_trusted_device_missing">未找到系统密钥环。</string>
     <string name="settings_security_trusted_device_confirm">请输入主密码。此后系统密钥环会为任何以你的身份登录的人打开保险库。</string>
     <string name="settings_security_trusted_device_confirm_button">信任</string>

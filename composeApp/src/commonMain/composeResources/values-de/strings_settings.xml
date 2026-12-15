@@ -152,7 +152,7 @@
     <string name="settings_security_biometric">Biometrisches Entsperren</string>
     <string name="settings_security_biometric_desc">Biometrie statt Master-Passwort.</string>
     <string name="settings_security_trusted_device">Diesem Gerät vertrauen</string>
-    <string name="settings_security_trusted_device_desc">Öffnet den Tresor über den System-Schlüsselbund, ohne Master-Passwort. Auto-Sperre ist aus; jeder, der als du angemeldet ist, kommt hinein.</string>
+    <string name="settings_security_trusted_device_desc">Der Systemschlüsselbund öffnet den Tresor bei jedem Start für alle, die als du angemeldet sind. Automatische Sperre ist aus. Nach manueller Sperre ist bis zum Neustart das Passwort nötig.</string>
     <string name="settings_security_trusted_device_missing">Keinen System-Schlüsselbund gefunden.</string>
     <string name="settings_security_trusted_device_confirm">Gib dein Master-Passwort ein. Von nun an öffnet der System-Schlüsselbund den Tresor für jeden, der als du angemeldet ist.</string>
     <string name="settings_security_trusted_device_confirm_button">Vertrauen</string>

@@ -152,7 +152,7 @@
     <string name="settings_security_biometric">Разблокировка по биометрии</string>
     <string name="settings_security_biometric_desc">Биометрия вместо мастер-пароля.</string>
     <string name="settings_security_trusted_device">Доверять этому устройству</string>
-    <string name="settings_security_trusted_device_desc">Хранилище открывается через системную связку ключей, без мастер-пароля. Автоблокировка выключена; войдёт любой, кто вошёл в систему под вами.</string>
+    <string name="settings_security_trusted_device_desc">При каждом запуске системная связка ключей открывает хранилище всем, кто вошёл под вашей учётной записью. Автоблокировка отключена. Ручная блокировка требует пароль до перезапуска.</string>
     <string name="settings_security_trusted_device_missing">Системная связка ключей не найдена.</string>
     <string name="settings_security_trusted_device_confirm">Введите мастер-пароль. Дальше хранилище открывает системная связка ключей — любому, кто вошёл под вами.</string>
     <string name="settings_security_trusted_device_confirm_button">Доверять</string>

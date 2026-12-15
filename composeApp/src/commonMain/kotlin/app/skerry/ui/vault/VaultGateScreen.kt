@@ -43,7 +43,6 @@ import app.skerry.shared.vault.SecurityEventType
 import app.skerry.shared.vault.SecurityLog
 import app.skerry.shared.vault.Vault
 import app.skerry.shared.vault.VaultBiometrics
-import app.skerry.ui.app.LocalManualLockOffered
 import app.skerry.ui.app.LocalUserActivity
 import app.skerry.ui.design.StatusAnnouncer
 import app.skerry.ui.generated.resources.Res
@@ -283,8 +282,7 @@ fun VaultGate(
         }
     }
 
-    // A trusted device (issue #398) opens the vault again the moment it locks, so every automatic lock
-    // would only close the sessions: both are off, and the manual lock is not offered, while it is on.
+    // Trust suppresses automatic locks. A manual lock still requires a password in this session.
     val trustActive = rememberTrustActive(biometrics)
     val idleLockMs = autoLockIdleMs.takeUnless { trustActive }
 
@@ -402,7 +400,6 @@ fun VaultGate(
             VaultGateState.Unlocked -> Box(Modifier.fillMaxSize().idleActivity(idlePolicy)) {
                 CompositionLocalProvider(
                     LocalUserActivity provides userActivity,
-                    LocalManualLockOffered provides !trustActive,
                 ) {
                     content { lockNow() }
                 }
