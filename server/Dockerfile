@@ -1,7 +1,7 @@
 # Skerry Sync server (AGPL-3.0). Build context = repo root: docker build -f server/Dockerfile .
 # serverOnly excludes the Android modules so the image doesn't need the Android SDK.
 
-FROM eclipse-temurin:21-jdk AS build
+FROM eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d AS build
 WORKDIR /src
 COPY gradlew gradle.properties settings.gradle.kts build.gradle.kts ./
 COPY gradle/libs.versions.toml gradle/
@@ -12,7 +12,7 @@ COPY sync-wire/build.gradle.kts sync-wire/
 COPY sync-wire/src/main/ sync-wire/src/main/
 RUN ./gradlew --no-daemon -PserverOnly :server:installDist
 
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
 WORKDIR /app
 COPY --from=build /src/server/build/install/server/ /app/
 
