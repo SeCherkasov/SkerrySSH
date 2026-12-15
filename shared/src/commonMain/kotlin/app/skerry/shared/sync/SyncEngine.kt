@@ -247,13 +247,17 @@ class SyncEngine(
             currentCoroutineContext().ensureActive()
             if (page.records.isNotEmpty()) {
                 val incoming = page.records.mapNotNull { it.toVaultRecord() }
-                // Settings records are applied first and unfiltered (they control the filter): on
+                // Shareable settings records are applied first (they control the filter): on
                 // a fresh device, a "Snippets" disable must take effect before snippets from the
                 // same page get applied. The filter is re-read after merging them.
                 // Known edge case: if a disable arrives in the same page as a record of that type
                 // pushed before the disable, that record is dropped (its serverSeq is past the
                 // cursor). Re-enabling the type triggers a full re-pull that recovers it.
-                val settingsRecords = incoming.filter { it.type == RecordType.SETTINGS }
+                val settingsRecords = incoming.filter {
+                    it.type == RecordType.SETTINGS &&
+                        filter.shouldSync(it.type, it.id) &&
+                        !deviceLocal.blocksIncoming(it)
+                }
                 if (settingsRecords.isNotEmpty()) {
                     onMerged(vault.mergeRemote(settingsRecords))
                     filter = settings()

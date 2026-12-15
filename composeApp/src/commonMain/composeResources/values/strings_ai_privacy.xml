@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_ai_device_local_notice">AI settings and API keys stay encrypted on this device and do not sync. Existing keys are kept. Older versions may have synced encrypted copies that remain on the server. Update all devices; rotate the key with your provider if it was previously synced.</string>
+</resources>

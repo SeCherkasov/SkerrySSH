@@ -1,5 +1,6 @@
 package app.skerry.shared.sync
 
+import app.skerry.shared.ai.AiSettingsStore
 import app.skerry.shared.vault.Credential
 import app.skerry.shared.vault.CredentialSecret
 import app.skerry.shared.vault.RecordType
@@ -10,9 +11,9 @@ import app.skerry.shared.vault.VaultRecordCodec
 import kotlinx.serialization.KSerializer
 
 /**
- * The half of the sync filter that has to open the payload. [SyncSettings] decides by plaintext
- * metadata — type and id — which is all a zero-knowledge engine needs for a per-type switch; what
- * makes a record device-local is inside the encrypted blob.
+ * The half of the sync filter that can open the payload. [SyncSettings] decides by plaintext
+ * metadata — type and id — while file-backed credentials require inspecting the encrypted blob.
+ * The AI singleton is also excluded here so reconciliation retains its local configuration.
  *
  * The three questions are deliberately not one. Outgoing, the answer has to be safe when the payload
  * cannot be read at all; incoming, it must not swallow a record [Vault.mergeRemote] would have
@@ -45,8 +46,12 @@ interface DeviceLocalFilter {
 }
 
 /**
- * Records that must stay on the device that made them: today exactly one thing, a
- * [CredentialSecret.KeyFile] credential. Its `privateKeyRef`/`certificateRef` are a *location* — a
+ * Records that must stay on the device that holds them: the AI configuration singleton and a
+ * [CredentialSecret.KeyFile] credential. AI settings keep their endpoint and secret together; neither
+ * another device's update nor its tombstone may replace them. Already-held AI settings are retained,
+ * including configurations synced by an older release. Historical server copies are not removed.
+ *
+ * A file-backed credential's `privateKeyRef`/`certificateRef` are a *location* — a
  * filesystem path on desktop, a `content://` document Uri on Android — and a location does not
  * survive the trip: a desktop path means nothing on a phone, and a `content://` Uri is a per-app
  * grant that resolves on no other device at all, not even another Android one. Pushed anyway, it
@@ -57,8 +62,8 @@ interface DeviceLocalFilter {
  * with the same `~/.ssh` — is a coincidence of paths, and on the far machine the same path may hold
  * a different key. A switch offering that would be offering to authenticate with whatever is there.
  *
- * Deletion is unaffected: a tombstone carries no payload, travels as always, and is what clears a
- * copy an older client already synced. The trash *snapshot* of such a credential holds the same ref
+ * For file-backed credentials, deletion is unaffected: a tombstone carries no payload, travels as
+ * always, and clears a copy an older client already synced. The trash *snapshot* of such a credential holds the same ref
  * in its payload, so it is excluded on the same grounds.
  *
  * Two things this does NOT do, both deliberate. A record a previous release already pushed stays on
@@ -77,24 +82,33 @@ class DeviceLocalRecords(private val vault: Vault) : DeviceLocalFilter {
      * overwrite a copy elsewhere that still opens. "Cannot tell" must not resolve to "upload it" on
      * the side where uploading is the irreversible move.
      */
-    override fun blocksOutgoing(record: VaultRecord): Boolean = verdict(record) != Verdict.SHAREABLE
+    override fun blocksOutgoing(record: VaultRecord): Boolean =
+        isAiSettings(record) || verdict(record) != Verdict.SHAREABLE
 
     /**
-     * Incoming, only positive evidence counts. An incoming blob that does not open is a forged,
+     * For payload-based exclusions, only positive evidence counts. An incoming blob that does not open is a forged,
      * replayed or foreign-key record, and [Vault.mergeRemote] rejects it *and reports it* — dropping
      * it here instead would turn a tampering signal ([SyncOutcome.rejected]) into silence.
      */
-    override fun blocksIncoming(record: VaultRecord): Boolean = verdict(record) == Verdict.DEVICE_LOCAL
+    override fun blocksIncoming(record: VaultRecord): Boolean =
+        isAiSettings(record) || verdict(record) == Verdict.DEVICE_LOCAL
 
     /**
-     * The clear asks the third question, and it is not [blocksOutgoing]. A blob that does not open is
+     * The AI singleton is always retained: no server copy is eligible to replace it. For payload-based
+     * exclusions the clear asks a narrower question than [blocksOutgoing]. A blob that does not open is
      * not device-local, it is dead — a leftover of the account key this vault replaced
      * ([Vault.adoptDataKey] keeps the records and drops the key that opened them), and the clear is
      * the only thing that has ever removed one. Spared, it would keep its id and version and squat
      * there: the server's readable copy comes back from the re-pull at a lower version, loses the LWW
      * and never lands, so the account's credential is gone from this device for good.
      */
-    override fun survivesClear(record: VaultRecord): Boolean = verdict(record) == Verdict.DEVICE_LOCAL
+    override fun survivesClear(record: VaultRecord): Boolean =
+        isAiSettings(record) || verdict(record) == Verdict.DEVICE_LOCAL
+
+    // Bind provider, endpoint and key to this device as a single encrypted record. Include
+    // tombstones: an older client deleting its AI settings must not clear this device's key.
+    private fun isAiSettings(record: VaultRecord): Boolean =
+        record.type == RecordType.SETTINGS && record.id == AiSettingsStore.SETTINGS_ID
 
     private enum class Verdict { DEVICE_LOCAL, SHAREABLE, UNREADABLE }
 

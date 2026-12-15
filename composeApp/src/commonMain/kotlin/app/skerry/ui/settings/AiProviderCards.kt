@@ -38,6 +38,7 @@ import app.skerry.ui.generated.resources.ftail_transfer_progress
 import app.skerry.ui.generated.resources.settings_ai_badge_private
 import app.skerry.ui.generated.resources.settings_ai_default_provider
 import app.skerry.ui.generated.resources.settings_ai_default_provider_desc
+import app.skerry.ui.generated.resources.settings_ai_device_local_notice
 import app.skerry.ui.generated.resources.settings_ai_local_cancel
 import app.skerry.ui.generated.resources.settings_ai_local_delete
 import app.skerry.ui.generated.resources.settings_ai_local_desc
@@ -66,6 +67,12 @@ import app.skerry.ui.theme.Skerry
 internal fun AiProviderCards(ai: AiAssistantController, byokContent: (@Composable () -> Unit)? = null) {
     Txt(stringResource(Res.string.settings_ai_default_provider), color = Skerry.colors.text, size = 13.sp, weight = FontWeight.Medium)
     Txt(stringResource(Res.string.settings_ai_default_provider_desc), color = Skerry.colors.dim, size = 11.5.sp, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
+
+    Txt(
+        stringResource(Res.string.settings_ai_device_local_notice),
+        color = Skerry.colors.dim, size = 11.5.sp, lineHeight = 16.sp,
+        modifier = Modifier.padding(bottom = 12.dp),
+    )
 
     val models = ai.models
     val provider = ai.settings.provider

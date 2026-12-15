@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_ai_device_local_notice">Yapay zekâ ayarları ve API anahtarları bu cihazda şifreli kalır ve eşitlenmez. Mevcut anahtarlar korunur. Eski sürümler, sunucuda kalan şifreli kopyaları eşitlemiş olabilir. Tüm cihazları güncelleyin; anahtar daha önce eşitlendiyse sağlayıcınızdan yenileyin.</string>
+</resources>

@@ -18,8 +18,9 @@ enum class AiProviderKind { CLOUD, DEVICE, OFF }
  * an id from [app.skerry.shared.ai.local.LocalModelCatalog]). Old records without the new fields
  * read as defaults (CLOUD).
  *
- * Settings sync across devices, but whether the local model is downloaded is a device property:
- * readiness is checked on the spot ([AiRouter] + `LocalModelStore`), not from settings.
+ * The whole configuration is device-local: endpoint and key stay together, and provider selection
+ * on another device cannot redirect requests here. Local model downloads are also device-local;
+ * readiness is checked on the spot ([AiRouter] + `LocalModelStore`).
  */
 @Serializable
 data class AiSettings(
@@ -44,8 +45,9 @@ data class AiSettings(
  * [SETTINGS_ID], mirrors `SyncSettingsStore`). On a locked vault, [load] returns the default
  * (unconfigured); [save] requires an unlocked vault. A corrupt/missing payload falls back to default.
  *
- * [RecordType.SETTINGS] records always sync — the key (inside the E2E ciphertext) becomes
- * available on all of the user's devices; the server only sees ciphertext (zero-knowledge).
+ * This exact singleton is excluded from incoming/outgoing sync and retained during reconciliation.
+ * Existing credentials remain available on this device. Older releases may have uploaded encrypted
+ * copies already: this rule neither removes those copies nor changes older clients' behavior.
  */
 class AiSettingsStore(private val vault: Vault) {
 
