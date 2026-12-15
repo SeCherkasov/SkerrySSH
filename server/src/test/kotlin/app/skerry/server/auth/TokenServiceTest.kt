@@ -1,6 +1,7 @@
 package app.skerry.server.auth
 
 import app.skerry.server.config.ServerConfig
+import app.skerry.server.db.WebSession
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
 import com.auth0.jwt.exceptions.TokenExpiredException
@@ -15,6 +16,28 @@ class TokenServiceTest {
     private fun config() = ServerConfig.fromEnv(
         mapOf("SKERRY_JWT_SECRET" to "test-secret", "SKERRY_ACCESS_TTL" to "900", "SKERRY_REFRESH_TTL" to "1000"),
     )
+
+    @Test
+    fun `browser lifetime is capped while native lifetime stays configured`() {
+        val config = ServerConfig.fromEnv(mapOf(
+            "SKERRY_JWT_SECRET" to "test-secret",
+            "SKERRY_ACCESS_TTL" to "900",
+            "SKERRY_REFRESH_TTL" to "86400",
+        ))
+        val svc = TokenService(config)
+        fun lifetime(token: String): Long = JWT.decode(token).let { (it.expiresAt.time - it.issuedAt.time) / 1000 }
+        assertEquals(300L, lifetime(svc.issueAccess("alice", WebSession.DEVICE_ID, 4)))
+        assertEquals(3600L, lifetime(svc.issueRefresh("alice", WebSession.DEVICE_ID, 4)))
+        assertEquals(900L, lifetime(svc.issueAccess("alice", "native", 4)))
+        assertEquals(86400L, lifetime(svc.issueRefresh("alice", "native", 4)))
+    }
+
+    @Test
+    fun `browser lifetime honors lower configured limits`() {
+        val svc = TokenService(config())
+        val token = JWT.decode(svc.issueRefresh("alice", WebSession.DEVICE_ID, 0))
+        assertEquals(1000L, (token.expiresAt.time - token.issuedAt.time) / 1000)
+    }
 
     @Test
     fun `access token carries account and device and verifies`() {
