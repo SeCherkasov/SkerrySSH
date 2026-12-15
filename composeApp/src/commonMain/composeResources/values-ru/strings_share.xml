@@ -7,7 +7,7 @@
     <string name="share_starting">Подключение к релею…</string>
     <string name="share_live">Открыта команде «%1$s»</string>
     <string name="share_viewers">Смотрят: %1$d</string>
-    <string name="share_allow_input">Разрешить ввод зрителям</string>
+    <string name="share_allow_input">Разрешить ввод всем зрителям</string>
     <string name="share_input_locked">Продакшен-сессия: зрители могут только смотреть</string>
     <string name="share_note">Участники команды могут подключиться и смотреть этот терминал. Релей передаёт только зашифрованные кадры.</string>
     <string name="share_live_sessions">Открытые сессии</string>
@@ -23,10 +23,11 @@
     <string name="share_fail_server">Сервер не смог передать сессию.</string>
     <string name="share_control_wants">%1$s просит управление</string>
     <string name="share_control_wants_unnamed">Зритель просит управление</string>
-    <string name="share_grant">Разрешить</string>
+    <string name="share_grant">Разрешить всем зрителям</string>
     <string name="share_deny">Отклонить</string>
     <string name="share_read_only">Только просмотр</string>
     <string name="share_control_request">Запросить управление</string>
     <string name="share_control_asked">Запрос отправлен</string>
     <string name="share_control_granted">Ввод разрешён</string>
+    <string name="share_control_scope">Управлять смогут все зрители, в том числе подключившиеся позже.</string>
 </resources>

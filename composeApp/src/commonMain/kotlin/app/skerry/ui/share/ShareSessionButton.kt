@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import app.skerry.shared.guard.ProductionGuardPolicy
 import app.skerry.shared.share.ShareFrame
@@ -44,6 +45,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import app.skerry.ui.generated.resources.share_control_asked
 import app.skerry.ui.generated.resources.share_control_granted
 import app.skerry.ui.generated.resources.share_control_request
+import app.skerry.ui.generated.resources.share_control_scope
 import app.skerry.ui.generated.resources.share_control_wants
 import app.skerry.ui.generated.resources.share_control_wants_unnamed
 import app.skerry.ui.generated.resources.share_read_only
@@ -257,15 +259,24 @@ internal fun SharePanel(
                             size = 11.5.sp,
                             color = Skerry.colors.amber,
                             modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        GhostButton(stringResource(Res.string.share_grant), onClick = { onAnswerRequest(true) }, icon = "check")
+                    Txt(stringResource(Res.string.share_control_scope), size = 11.5.sp, color = Skerry.colors.dim)
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GhostButton(
+                            stringResource(Res.string.share_grant),
+                            onClick = { onAnswerRequest(true) },
+                            icon = "check",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                         GhostButton(
                             stringResource(Res.string.share_deny),
                             onClick = { onAnswerRequest(false) },
                             icon = "close",
                             fg = Skerry.colors.dim,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }

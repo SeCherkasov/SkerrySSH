@@ -7,7 +7,7 @@
     <string name="share_starting">Connecting to the relay…</string>
     <string name="share_live">Shared with %1$s</string>
     <string name="share_viewers">%1$d watching</string>
-    <string name="share_allow_input">Let viewers type</string>
+    <string name="share_allow_input">Let all viewers type</string>
     <string name="share_input_locked">Production session: viewers can only watch</string>
     <string name="share_note">Members of the team can join and watch this terminal. The relay only carries encrypted frames.</string>
     <string name="share_live_sessions">Live sessions</string>
@@ -23,10 +23,11 @@
     <string name="share_fail_server">The server failed to relay the session.</string>
     <string name="share_control_wants">%1$s wants to type</string>
     <string name="share_control_wants_unnamed">A viewer wants to type</string>
-    <string name="share_grant">Allow</string>
+    <string name="share_grant">Allow all viewers</string>
     <string name="share_deny">Deny</string>
     <string name="share_read_only">View only</string>
     <string name="share_control_request">Request control</string>
     <string name="share_control_asked">Requested…</string>
     <string name="share_control_granted">You can type</string>
+    <string name="share_control_scope">Allowing control lets all viewers type, including anyone who joins later.</string>
 </resources>
