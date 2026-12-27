@@ -45,7 +45,8 @@ internal class VaultFileCodec(
     private val fileSystem: FileSystem,
     private val harden: (Path) -> Unit,
 ) {
-    private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
+    // Indenting the numeric ciphertext arrays adds a line of whitespace per encrypted byte.
+    private val json = Json { ignoreUnknownKeys = true }
 
     fun read(): ParsedVaultBody {
         val text = fileSystem.read(path) { readUtf8() }

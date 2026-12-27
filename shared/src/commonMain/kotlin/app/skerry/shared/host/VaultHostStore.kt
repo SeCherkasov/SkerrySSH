@@ -48,22 +48,11 @@ class VaultHostStore(
         return codec.list { it.id }.sortedByOrder(layout.read().hostOrder) { it.id }
     }
 
-    override fun put(host: Host) = vault.transaction {
-        // Profile write and layout read-modify-write under one vault lock (like [reorder]):
-        // otherwise a concurrent mergeRemote from background sync landing between read() and write()
-        // would be clobbered.
-        codec.put(host.id, host)
-        // readOrNull, not read: a layout record that exists but cannot be decrypted reads as an
-        // empty layout, and writing over it would replace the whole account's host order with this
-        // one host. The profile is saved either way; only the order is left as it is.
-        val current = layout.readOrNull() ?: return@transaction
-        if (host.id !in current.hostOrder) {
-            layout.write(current.copy(hostOrder = current.hostOrder + host.id))
-        }
-    }
+    override fun put(host: Host) = putAll(listOf(host))
 
     override fun putAll(hosts: List<Host>): Unit = vault.transaction {
         if (hosts.isEmpty()) return@transaction
+        // Keep an unreadable order intact while still saving the profiles.
         val current = layout.readOrNull()
         val updated = current?.let {
             val known = it.hostOrder.toHashSet()
