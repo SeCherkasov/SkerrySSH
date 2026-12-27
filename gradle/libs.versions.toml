@@ -110,6 +110,11 @@ detekt = "1.23.8"
 composeHotReload = "1.1.1"
 
 [libraries]
+ktor-bom = { module = "io.ktor:ktor-bom", version.ref = "ktor" }
+jackson-bom = { module = "com.fasterxml.jackson:jackson-bom", version = "2.22.3" }
+guava-jvm = { module = "com.google.guava:guava", version = "33.7.2-jre" }
+jose4j = { module = "org.bitbucket.b_c:jose4j", version = "0.9.6" }
+jdom2 = { module = "org.jdom:jdom2", version = "2.0.6.1" }
 netty-bom = { module = "io.netty:netty-bom", version = "4.2.20.Final" }
 httpclient5 = { module = "org.apache.httpcomponents.client5:httpclient5", version = "5.6.5" }
 freemarker = { module = "org.freemarker:freemarker", version = "2.3.35" }
@@ -190,4 +195,3 @@ composeMultiplatform = { id = "org.jetbrains.compose", version.ref = "composeMul
 kotlinJvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 kotlinxSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
-ktor = { id = "io.ktor.plugin", version.ref = "ktor" }

@@ -1,7 +1,7 @@
 plugins {
+    application
     alias(libs.plugins.kotlinJvm)
     alias(libs.plugins.kotlinxSerialization)
-    alias(libs.plugins.ktor)
 }
 
 group = "app.skerry"
@@ -36,6 +36,9 @@ kotlin {
 dependencies {
     // Client⇆server wire contract (shared with shared/sync — a single source of DTOs).
     implementation(project(":sync-wire"))
+    implementation(platform(libs.ktor.bom))
+    // Keep the Jackson family used by JWT and JWKS aligned at a patched version.
+    implementation(platform(libs.jackson.bom))
     implementation(libs.ktor.server.core)
     implementation(platform(libs.netty.bom))
     implementation(libs.ktor.server.netty)
@@ -77,8 +80,12 @@ dependencies {
     // an operator's `docker compose up` never depends on a native library resolving.
     implementation(libs.bouncycastle.prov)
 
-    // Ktor test host brings the Apache engine into the test runtime.
-    constraints { testImplementation(libs.httpclient5) }
+    constraints {
+        // The JVM server uses Guava through the JWKS client.
+        implementation(libs.guava.jvm)
+        // Ktor test host brings the Apache engine into the test runtime.
+        testImplementation(libs.httpclient5)
+    }
     testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.ktor.client.content.negotiation)
     // WS client for /sync tests: Close-frame handling and revoke are verified with a real handshake.

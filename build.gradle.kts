@@ -8,6 +8,10 @@ buildscript {
         constraints {
             add("classpath", libs.bouncycastle.pkix.get())
             add("classpath", libs.freemarker.get())
+            add("classpath", libs.guava.jvm.get())
+            // AGP brings these through bundletool and Jetifier respectively.
+            add("classpath", libs.jose4j.get())
+            add("classpath", libs.jdom2.get())
         }
         classpath("org.jetbrains.kotlinx:kover-gradle-plugin:" + libs.versions.kover.get())
         // Compose Hot Reload (dev-only live reload) rides the same classpath as Kover.
@@ -18,10 +22,6 @@ buildscript {
 }
 
 plugins {
-    // io.ktor.plugin is intentionally NOT declared here — it is applied directly (with its catalog
-    // version) by its only consumer, :server. A root entry, even with `apply false`, puts ktor's
-    // plugin classpath — including its dynamic-version constraint commons-lang3:[3.18.0,) — on the
-    // buildscript classpath every module inherits, instead of leaving it in :server's.
     // com.android.application STAYS: it pins the AGP version so it shares a single classpath with the
     // AGP KMP library plugin — dropping it breaks the normal build ("plugin already on classpath").
     alias(libs.plugins.androidApplication) apply false
@@ -78,11 +78,13 @@ val detektCliDependency = "io.gitlab.arturbosch.detekt:detekt-cli:" + libs.versi
 
 // Android Lint resolves sdk-common in a detached configuration, outside the buildscript classpath.
 val bouncyCastlePkix = libs.bouncycastle.pkix.get().toString()
+val guavaJvm = libs.guava.jvm.get().toString()
 subprojects {
     dependencies.components.withModule("com.android.tools:sdk-common") {
         allVariants {
             withDependencyConstraints {
                 add(bouncyCastlePkix)
+                add(guavaJvm)
             }
         }
     }
