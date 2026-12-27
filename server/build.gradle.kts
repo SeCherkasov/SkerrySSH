@@ -37,6 +37,7 @@ dependencies {
     // Client⇆server wire contract (shared with shared/sync — a single source of DTOs).
     implementation(project(":sync-wire"))
     implementation(libs.ktor.server.core)
+    implementation(platform(libs.netty.bom))
     implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.content.negotiation)
     implementation(libs.ktor.serialization.kotlinx.json)
@@ -76,6 +77,8 @@ dependencies {
     // an operator's `docker compose up` never depends on a native library resolving.
     implementation(libs.bouncycastle.prov)
 
+    // Ktor test host brings the Apache engine into the test runtime.
+    constraints { testImplementation(libs.httpclient5) }
     testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.ktor.client.content.negotiation)
     // WS client for /sync tests: Close-frame handling and revoke are verified with a real handshake.
