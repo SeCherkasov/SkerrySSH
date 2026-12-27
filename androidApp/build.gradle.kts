@@ -112,7 +112,7 @@ tasks.withType<Test>().configureEach {
     val variant = name.removePrefix("test").removeSuffix("UnitTest")
     val lintTask = tasks.named<com.android.build.gradle.internal.lint.AndroidLintAnalysisTask>("lintAnalyze$variant")
     val lintJars = lintTask.get().lintTool.classpath.files
-    for (artifact in listOf("bcprov-jdk18on", "guava")) {
+    for (artifact in listOf("bcprov-jdk18on", "guava", "commons-lang3", "httpclient")) {
         val jar = lintJars.single { it.name.startsWith("$artifact-") }
         systemProperty("skerry.androidLint.$artifact", jar.name.removePrefix("$artifact-").removeSuffix(".jar"))
     }

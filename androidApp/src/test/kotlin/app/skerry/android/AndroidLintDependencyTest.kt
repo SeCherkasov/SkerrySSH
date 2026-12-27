@@ -21,4 +21,24 @@ class AndroidLintDependencyTest {
             "Expected Guava 33.7.2 or newer on the Android Lint classpath, found $version",
         )
     }
+
+    @Test
+    fun `Android Lint resolves patched Commons Lang`() {
+        assertLintVersionAtLeast("commons-lang3", 3, 18, 0)
+    }
+
+    @Test
+    fun `Android Lint resolves patched HttpClient`() {
+        assertLintVersionAtLeast("httpclient", 4, 5, 13)
+    }
+
+    private fun assertLintVersionAtLeast(artifact: String, major: Int, minor: Int, patch: Int) {
+        val version = assertNotNull(System.getProperty("skerry.androidLint.$artifact"))
+        val (actualMajor, actualMinor, actualPatch) = version.split('.').map(String::toInt)
+        assertTrue(
+            actualMajor > major || actualMajor == major &&
+                (actualMinor > minor || actualMinor == minor && actualPatch >= patch),
+            "Expected $artifact $major.$minor.$patch or newer on the Android Lint classpath, found $version",
+        )
+    }
 }
