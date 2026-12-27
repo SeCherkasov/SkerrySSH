@@ -106,3 +106,11 @@ kotlin {
         jvmTarget = JvmTarget.JVM_21
     }
 }
+
+// Inspect the Lint tool classpath separately from the APK and the unit test runtime.
+tasks.withType<Test>().configureEach {
+    val variant = name.removePrefix("test").removeSuffix("UnitTest")
+    val lintTask = tasks.named<com.android.build.gradle.internal.lint.AndroidLintAnalysisTask>("lintAnalyze$variant")
+    val providerJar = lintTask.get().lintTool.classpath.files.single { it.name.startsWith("bcprov-jdk18on-") }
+    systemProperty("skerry.androidLint.bcprov", providerJar.name.removePrefix("bcprov-jdk18on-").removeSuffix(".jar"))
+}

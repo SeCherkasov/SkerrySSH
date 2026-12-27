@@ -76,7 +76,17 @@ if (providers.gradleProperty("skerry.bench").isPresent) {
 // and new baselines. That switch is its own change, not a side effect of this one.
 val detektCliDependency = "io.gitlab.arturbosch.detekt:detekt-cli:" + libs.versions.detekt.get()
 
+// Android Lint resolves sdk-common in a detached configuration, outside the buildscript classpath.
+val bouncyCastlePkix = libs.bouncycastle.pkix.get().toString()
 subprojects {
+    dependencies.components.withModule("com.android.tools:sdk-common") {
+        allVariants {
+            withDependencyConstraints {
+                add(bouncyCastlePkix)
+            }
+        }
+    }
+
     val detektCli = configurations.detachedConfiguration(
         dependencies.create(detektCliDependency),
     )
