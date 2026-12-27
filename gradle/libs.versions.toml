@@ -15,7 +15,7 @@ androidx-biometric = "1.1.0"
 androidx-fragment = "1.8.5"
 # Last CMP line with a stable material3 (1.9.0). Newer CMP only pairs with -alpha material3.
 composeMultiplatform = "1.9.3"
-kotlin = "2.4.10"
+kotlin = "2.4.21"
 material3 = "1.9.0"
 kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.11.0"
@@ -106,7 +106,7 @@ detekt = "1.23.8"
 # Compose Hot Reload — dev-only live UI reload (./gradlew :composeApp:hotRunDesktop). Like Kover it is
 # loaded via the root buildscript classpath and applied by id. Pinned to 1.1.1: it is the last
 # line that supports Compose Multiplatform < 1.10 (we are on 1.9.3 for the stable material3 pair);
-# CHR 1.2.0-alpha02+ requires CMP 1.10.0+. Kotlin 2.1.20+ is fine (we run 2.4.10).
+# CHR 1.2.0-alpha02+ requires CMP 1.10.0+. Kotlin 2.1.20+ is sufficient.
 composeHotReload = "1.1.1"
 
 [libraries]
@@ -117,6 +117,8 @@ jose4j = { module = "org.bitbucket.b_c:jose4j", version = "0.9.6" }
 jdom2 = { module = "org.jdom:jdom2", version = "2.0.6.1" }
 netty-bom = { module = "io.netty:netty-bom", version = "4.2.20.Final" }
 httpclient5 = { module = "org.apache.httpcomponents.client5:httpclient5", version = "5.6.5" }
+httpclient4 = { module = "org.apache.httpcomponents:httpclient", version = "4.5.14" }
+commons-lang3 = { module = "org.apache.commons:commons-lang3", version = "3.18.0" }
 freemarker = { module = "org.freemarker:freemarker", version = "2.3.35" }
 yubikit-android = { module = "com.yubico.yubikit:android", version = "2.8.2" }
 yubikit-fido = { module = "com.yubico.yubikit:fido", version = "2.8.2" }

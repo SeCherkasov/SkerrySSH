@@ -12,6 +12,8 @@ buildscript {
             // AGP brings these through bundletool and Jetifier respectively.
             add("classpath", libs.jose4j.get())
             add("classpath", libs.jdom2.get())
+            add("classpath", libs.commons.lang3.get())
+            add("classpath", libs.httpclient4.get())
         }
         classpath("org.jetbrains.kotlinx:kover-gradle-plugin:" + libs.versions.kover.get())
         // Compose Hot Reload (dev-only live reload) rides the same classpath as Kover.
@@ -77,14 +79,13 @@ if (providers.gradleProperty("skerry.bench").isPresent) {
 val detektCliDependency = "io.gitlab.arturbosch.detekt:detekt-cli:" + libs.versions.detekt.get()
 
 // Android Lint resolves sdk-common in a detached configuration, outside the buildscript classpath.
-val bouncyCastlePkix = libs.bouncycastle.pkix.get().toString()
-val guavaJvm = libs.guava.jvm.get().toString()
+val lintConstraints = listOf(libs.bouncycastle.pkix, libs.guava.jvm, libs.commons.lang3, libs.httpclient4)
+    .map { it.get().toString() }
 subprojects {
     dependencies.components.withModule("com.android.tools:sdk-common") {
         allVariants {
             withDependencyConstraints {
-                add(bouncyCastlePkix)
-                add(guavaJvm)
+                lintConstraints.forEach { add(it) }
             }
         }
     }
