@@ -153,6 +153,7 @@ kotlin {
                 // The Netty engine + ktor core are needed by the test to start embeddedServer (for :server
                 // these are implementation dependencies and do not reach the test transitively).
                 implementation(libs.ktor.server.core)
+                implementation(project.dependencies.platform(libs.netty.bom))
                 implementation(libs.ktor.server.netty)
                 // MockEngine: TDD for HTTP clients (OpenAiProvider) without a real network — we verify
                 // the request (url/headers/body) and feed back canonical responses.

@@ -4,6 +4,11 @@
 buildscript {
     repositories { gradlePluginPortal() }
     dependencies {
+        // AGP and Kover resolve separately from application dependencies.
+        constraints {
+            add("classpath", libs.bouncycastle.pkix.get())
+            add("classpath", libs.freemarker.get())
+        }
         classpath("org.jetbrains.kotlinx:kover-gradle-plugin:" + libs.versions.kover.get())
         // Compose Hot Reload (dev-only live reload) rides the same classpath as Kover.
         classpath("org.jetbrains.compose.hot-reload:hot-reload-gradle-plugin:" + libs.versions.composeHotReload.get())
