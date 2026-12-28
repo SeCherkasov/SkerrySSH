@@ -88,7 +88,7 @@ import app.skerry.ui.generated.resources.conn_notes_placeholder
 import app.skerry.ui.generated.resources.conn_telnet_plaintext_warning
 import app.skerry.ui.generated.resources.conn_vnc_plaintext_warning
 import app.skerry.ui.generated.resources.conn_save
-import app.skerry.ui.generated.resources.conn_save_changes
+import app.skerry.ui.sync.SyncFormError
 import app.skerry.ui.generated.resources.conn_subtitle_edit
 import app.skerry.ui.generated.resources.conn_subtitle_new
 import app.skerry.ui.generated.resources.conn_test
@@ -154,11 +154,14 @@ fun NewConnectionModal(state: DesktopDesignState, editHost: Host? = null, duplic
             else -> NewConnectionFormState.forSection(section)
         }
     }
-    // Guards repeated Save (Enter/double click) until the modal closes, otherwise a duplicate secret+host in the vault.
-    // Keyed by editHost along with form: switching target resets the guard instead of sticking to the old one.
-    var submitting by remember(editHost, duplicateOf) { mutableStateOf(false) }
     // Uncommitted tag input (pill not created yet). Hoisted here so Save can commit it.
-    var tagDraft by remember(editHost, duplicateOf) { mutableStateOf("") }
+    var tagDraft by remember(form) { mutableStateOf("") }
+    val save = rememberConnectionSave(
+        form, editHost?.id, Res.string.conn_save,
+        flushTags = { form.addTag(tagDraft); tagDraft = "" },
+        dismiss = state::closeModal,
+        onSaved = state::selectHost,
+    )
     // "Test connection": a one-off connect without opening a session. Only with a live transport
     // (behind the vault gate); in mock/preview tester == null and the button is disabled.
     val transport = LocalTestTransport.current
@@ -205,7 +208,7 @@ fun NewConnectionModal(state: DesktopDesignState, editHost: Host? = null, duplic
         findHost = { id -> allHosts.firstOrNull { it.id == id } },
         findCredential = { id -> credentials?.find(id) },
     )
-    ModalScrim(onDismiss = state::closeModal) {
+    ModalScrim(onDismiss = save.onDismiss) {
         Column(
             Modifier
                 .widthIn(max = 560.dp)
@@ -238,9 +241,9 @@ fun NewConnectionModal(state: DesktopDesignState, editHost: Host? = null, duplic
                         color = Skerry.colors.dim, size = 12.5.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 6.dp),
                     )
                 }
-                IconBtn("close", label = stringResource(Res.string.shell_tip_close), onClick = state::closeModal, modifier = Modifier.align(Alignment.TopEnd))
+                IconBtn("close", label = stringResource(Res.string.shell_tip_close), onClick = save.onDismiss, modifier = Modifier.align(Alignment.TopEnd))
             }
-            Column(modalBody().padding(start = 26.dp, end = 26.dp, top = 6.dp, bottom = 22.dp)) {
+            if (save.editable) Column(modalBody().padding(start = 26.dp, end = 26.dp, top = 6.dp, bottom = 22.dp)) {
                 val namePlaceholder = stringResource(Res.string.conn_name_example, if (section == HostSection.RemoteDesktops) "lab-desktop" else "prod-web-01")
                 Field(stringResource(Res.string.conn_field_name)) { ModalTextField(form.name, { form.name = it }, namePlaceholder) }
                 Spacer14()
@@ -441,6 +444,7 @@ fun NewConnectionModal(state: DesktopDesignState, editHost: Host? = null, duplic
                     }
                 }
             }
+            SyncFormError(save.error)
             HLine()
             Row(
                 Modifier.fillMaxWidth().background(Skerry.colors.shade15).padding(horizontal = 26.dp, vertical = 14.dp),
@@ -457,8 +461,8 @@ fun NewConnectionModal(state: DesktopDesignState, editHost: Host? = null, duplic
                         TestStatusLabel(status)
                     }
                 }
-                CancelButton(stringResource(Res.string.conn_cancel), onClick = state::closeModal, modifier = Modifier.testTag(UiTags.FORM_CANCEL))
-                if (showsTest) {
+                CancelButton(stringResource(Res.string.conn_cancel), onClick = save.onDismiss, modifier = Modifier.testTag(UiTags.FORM_CANCEL))
+                if (save.editable && showsTest) {
                     GhostButton(
                         stringResource(Res.string.conn_test),
                         onClick = {
@@ -481,36 +485,9 @@ fun NewConnectionModal(state: DesktopDesignState, editHost: Host? = null, duplic
                     )
                 }
                 PrimaryButton(
-                    if (editHost != null) stringResource(Res.string.conn_save_changes) else stringResource(Res.string.conn_save),
-                    onClick = {
-                        if (submitting) {
-                            // repeated click before close, ignore
-                        } else if (hosts == null) {
-                            state.closeModal() // mock/preview: nowhere to save
-                        } else if (form.canSave) {
-                            // Commit any uncommitted tag input so it isn't lost on Save.
-                            if (tagDraft.isNotBlank()) { form.addTag(tagDraft); tagDraft = "" }
-                            // A new secret (password/key) is sealed into the keychain, its id attached
-                            // directly to the host; ASK/mock path with no vault -> credentialId = null.
-                            submitting = true
-                            // Secret is created only with a live keychain, otherwise it would sit in the
-                            // vault with no link to a host (orphan). credentials is always present behind
-                            // the gate; this guard fails closed on desync. In edit mode an EXISTING
-                            // attachment is returned as-is (secret isn't recreated).
-                            val credentialId = form.resolveCredentialId(
-                                saveCredential = { draft -> credentials?.save(draft) },
-                            )
-                            // editHost?.id != null means updating the existing profile in place.
-                            state.selectHost(hosts.save(form.toDraft(id = editHost?.id, credentialId = credentialId)))
-                            // Secret is already sealed in the vault, clear references to it from the form
-                            // state to shrink the key/password's lifetime on the heap (a JVM String can't
-                            // be zeroed in place, but the reference is dropped). Same trick as mobile's
-                            // MobileNewConnectionSheet.
-                            form.password = ""; form.privateKeyPem = ""; form.passphrase = ""
-                            state.closeModal()
-                        }
-                    },
-                    enabled = hosts == null || form.canSave,
+                    save.label,
+                    onClick = save.onClick,
+                    enabled = save.enabled,
                     modifier = Modifier.testTag(UiTags.FORM_SAVE),
                 )
             }

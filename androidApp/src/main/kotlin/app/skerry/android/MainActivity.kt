@@ -9,98 +9,43 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
-import app.skerry.shared.ai.local.IsolatedLlmRuntime
-import app.skerry.shared.ai.local.LocalModelStore
-import app.skerry.shared.ai.local.ServiceLlmHostLauncher
-import app.skerry.shared.ai.local.ModelDownloader
-import app.skerry.shared.host.VaultHostStore
-import app.skerry.shared.ssh.FileHostKeyMismatchStore
-import app.skerry.shared.ssh.VaultKnownHostsStore
-import app.skerry.shared.ssh.ReadOnlyHostKeyVerifier
-import app.skerry.shared.ssh.UnknownHost
-import app.skerry.shared.ssh.RoutingTransport
-import app.skerry.shared.ssh.SshjTransport
-import app.skerry.shared.ssh.KeyFileResolver
-import app.skerry.shared.vault.OkioSecretFileReader
-import app.skerry.ui.vault.AndroidSecretFileReader
-import app.skerry.shared.trust.asDecider
-import app.skerry.ui.connection.KeyboardInteractivePromptController
-import app.skerry.shared.ssh.HostCertificateVerifier
-import app.skerry.shared.ssh.SshjCaKeyParser
-import app.skerry.shared.ssh.TofuHostKeyVerifier
-import app.skerry.shared.ssh.VaultTrustedCaStore
-import app.skerry.shared.snippet.VaultSnippetStore
-import app.skerry.shared.sync.FileSyncStateStore
-import app.skerry.shared.sync.KtorSyncClient
-import app.skerry.shared.tunnel.VaultTunnelStore
-import app.skerry.shared.vault.AndroidBiometricKeyStore
-import app.skerry.shared.vault.BouncyCastleSshKeyGenerator
-import app.skerry.shared.vault.FileBioArtifactStore
-import app.skerry.shared.vault.FileBiometricSupportStore
-import app.skerry.shared.vault.CredentialStore
-import app.skerry.shared.vault.FileCredentialUsageLog
-import app.skerry.shared.vault.FileSecurityLog
-import app.skerry.shared.vault.SecurityEventType
-import app.skerry.shared.vault.FileVault
-import app.skerry.shared.vault.IonspinVaultCrypto
-import app.skerry.shared.vault.SshjCertificateInspector
-import app.skerry.shared.vault.TrashStore
-import app.skerry.shared.vault.VaultBiometrics
+import app.skerry.shared.securitykey.AndroidSecurityKeyService
 import app.skerry.shared.vault.initializeVaultCrypto
-import app.skerry.ui.AppDependencies
-import app.skerry.ui.ai.LocalAiDeps
-import app.skerry.ui.mobile.MobileDesignApp
 import app.skerry.ui.app.MobileDesignState
 import app.skerry.ui.app.MobileRoute
-import app.skerry.ui.secure.WindowBridge
-import app.skerry.ui.sftp.SafBridge
-import app.skerry.ui.vault.AndroidLockContext
-import app.skerry.ui.host.HostManagerController
-import app.skerry.ui.identity.CredentialManagerController
-import app.skerry.ui.known.KnownHostsController
-import app.skerry.ui.known.TrustedCaController
-import app.skerry.ui.snippet.SnippetManager
-import app.skerry.ui.sync.SyncCoordinator
-import app.skerry.ui.terminal.DEFAULT_TERMINAL_FONT_SIZE
-import app.skerry.ui.terminal.DEFAULT_TERMINAL_SCROLLBACK
 import app.skerry.ui.i18n.AppLocaleProvider
 import app.skerry.ui.i18n.UiLanguage
-import app.skerry.ui.terminal.TERMINAL_FONT_SIZE_RANGE
-import app.skerry.ui.terminal.TERMINAL_SCROLLBACK_OPTIONS
-import app.skerry.ui.terminal.TerminalCursorStyle
-import app.skerry.ui.terminal.TerminalFont
-import app.skerry.ui.terminal.TerminalTheme
-import app.skerry.ui.terminal.TerminalThemes
+import app.skerry.ui.mobile.MobileDesignApp
+import app.skerry.ui.secure.WindowBridge
+import app.skerry.ui.session.SessionsController
+import app.skerry.ui.sftp.SafBridge
+import app.skerry.ui.sync.SyncCoordinator
+import app.skerry.ui.terminal.TerminalSessionPrefs
 import app.skerry.ui.theme.SkerryTheme
-import app.skerry.ui.theme.ThemeMode
 import app.skerry.ui.theme.isDark
-import app.skerry.ui.tunnel.TunnelManager
-import app.skerry.ui.tunnel.resolveTunnelHost
-import app.skerry.ui.vault.AutoLockDuration
-import app.skerry.ui.vault.ResetScope
+import app.skerry.ui.vault.AndroidLockContext
+import java.io.File
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import okio.FileSystem
-import okio.Path.Companion.toPath
-import java.io.File
-import java.lang.ref.WeakReference
-import java.time.Instant
-import java.util.UUID
 
 /**
  * Android entry point. [FragmentActivity] (not `ComponentActivity`) is required by
- * `androidx.biometric.BiometricPrompt`. Builds the dependency graph: local encrypted vault in the
- * private `filesDir`, cross-platform crypto (ionspin), okio-backed store.
+ * `androidx.biometric.BiometricPrompt`. Owns Android lifecycle setup and publishes the startup graph.
  */
 class MainActivity : FragmentActivity() {
 
@@ -108,23 +53,15 @@ class MainActivity : FragmentActivity() {
     // doesn't leave the old polling scope orphaned; active tunnels are dropped in that case.
     private var tunnelScope: CoroutineScope? = null
 
-    // Prompt controller for keyboard-interactive challenges, created with the dependency graph and
-    // read back when the UI is composed.
-    private var keyboardInteractive: KeyboardInteractivePromptController? = null
     private val securityKeysEnabled = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    // Prompt controller for host-key/certificate trust, alongside the one above and read back the
-    // same way when the UI is composed.
-    private var hostTrust: app.skerry.ui.trust.HostTrustPromptController? = null
+    private val activitySecurityKeys by lazy { AndroidSecurityKeyService(this) }
 
-    // External cleanup on irrecoverable vault reset. The vault itself is already wiped and locked by
-    // the controller, so this only clears data outside the vault (host profiles, known_hosts, tunnels).
-    // Set in [buildDependencies]; passed to [MobileDesignApp].
-    private var onVaultReset: (ResetScope) -> Unit = {}
-
-    // One-time secret migration on unlock. Field because it references the dependency graph; set in
-    // [buildDependencies], invoked from [MobileDesignApp].
-    private var onVaultUnlocked: suspend () -> Unit = {}
+    private class Startup(
+        val dir: File,
+        val settings: AndroidStartupSettings,
+        val graph: AndroidAppGraph,
+    )
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -177,7 +114,7 @@ class MainActivity : FragmentActivity() {
     private var activitySync: SyncCoordinator? = null
 
     // The dependency slice this Activity published to KeepAliveRuntime, to recognise it in
-    // onDestroy: the TeamsCoordinator's closures capture lifecycleScope (this Activity), and a
+    // onDestroy: the TeamsCoordinator owns callbacks scoped to this Activity, and a
     // process singleton must not pin a destroyed Activity while the foreground service keeps the
     // process alive for hours.
     private var publishedDeps: KeepAliveRuntime.GraphDeps? = null
@@ -216,6 +153,18 @@ class MainActivity : FragmentActivity() {
         // Context for USB-OTG serial: the static SerialSystem reads it from here (enumerate + permission).
         app.skerry.shared.serial.SerialUsbBridge.install(applicationContext)
 
+        registerSafPickers()
+
+        // Record the launch tap before suspension so a newer onNewIntent can replace it.
+        routeSessionTap(intent)
+        // Install the Compose host during onCreate for view-state restoration. The real UI
+        // mounts only after crypto, preferences and the keep-alive graph are ready.
+        val ready = mutableStateOf<Startup?>(null)
+        installContent(ready)
+        startGraph(ready)
+    }
+
+    private fun registerSafPickers() {
         // SFTP SAF pickers: launchers are registered in onCreate (ActivityResult API requires
         // registration before STARTED) and handed to SafBridge as launch lambdas so the shared UI code
         // stays Activity-independent. octet-stream for every created document — SAF keeps the caller's
@@ -233,671 +182,209 @@ class MainActivity : FragmentActivity() {
             launchCreate = { name -> createDocument.launch(name) },
             launchOpen = { openDocument.launch(arrayOf("*/*")) },
         )
+    }
 
-        // libsodium (ionspin) needs async init before the first VaultCrypto call; done blocking at
-        // startup so the dependency graph is ready when built.
-        runBlocking { initializeVaultCrypto() }
+    private fun startGraph(ready: MutableState<Startup?>) {
+        val platform = AndroidGraphPlatform(
+            context = applicationContext,
+            activity = WeakReference(this),
+            lifecycleScope = lifecycleScope,
+            securityKeys = ActivitySecurityKeys(activitySecurityKeys),
+            securityKeysEnabled = securityKeysEnabled::get,
+            jumpShellEnabled = jumpShellPreference::isEnabled,
+        )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        tunnelScope = scope
+        lifecycleScope.launch {
+            // Track the coordinator as soon as it exists: cancellation can discard the result of
+            // the IO hop after construction, before onDestroy has a published graph to close.
+            var startingSync: SyncCoordinator? = null
+            try {
+                val startup = settingsIo.load {
+                    initializeVaultCrypto()
+                    val dir = filesDir
+                    val settings = AndroidStartupSettings.read(dir)
+                    currentCoroutineContext().ensureActive()
+                    securityKeysEnabled.set(settings.securityKeysEnabled)
+                    jumpShellPreference.initialize(settings.jumpViaShellOffered)
+                    val graph = buildAndroidGraph(dir, platform, scope, settingsIo) {
+                        startingSync = it
+                    }
+                    Startup(dir, settings, graph)
+                }
+                activitySync = startingSync
+                startingSync = null
+                publishStartup(startup)
+                ready.value = startup
+            } finally {
+                startingSync?.close()
+            }
+        }
+    }
 
-        val deps = buildDependencies()
-        // Process-scoped keep-alive: publish THIS Activity's dependency slice for the session
-        // graph's call-time reads (a graph pinned to the first Activity's vault would silently
-        // lose vault records — two FileVault caches over one file), then build the sessions
-        // controller once. It lives across Activity recreation while the foreground service keeps
-        // the process alive; notification taps route into it via pendingSessionId below.
+    private fun publishStartup(startup: Startup) {
+        val settings = startup.settings
+        val deps = startup.graph.deps
+        KeepAliveRuntime.terminalPrefs = TerminalSessionPrefs(
+            settings.terminalScrollback,
+            settings.terminalCursorStyle,
+            clipboardWriteEnabled = settings.allowServerClipboardWrite,
+            sudoPasswordEnabled = settings.offerSudoPassword,
+        )
+        // Publish this Activity's graph before creating the sessions controller. Reconnects use
+        // the current vault via that graph. The controller survives Activity recreation and
+        // consumes notification taps through pendingSessionId.
         publishedDeps = deps.transport?.let {
             KeepAliveRuntime.GraphDeps(it, deps.vncTransport, deps.rdpTransport, deps.vault, deps.teams)
         }
         KeepAliveRuntime.deps = publishedDeps
-        val keepAliveSessions = if (KeepAliveRuntime.deps != null) KeepAliveRuntime.sessionsController() else null
-        routeSessionTap(intent)
-        // Layout state with persisted collapsed host groups: the set of names survives restart.
-        // Created once here and held by composition.
-        val dir = filesDir
+        if (publishedDeps != null) KeepAliveRuntime.sessionsController()
+    }
+
+    private fun installContent(ready: State<Startup?>) {
         setContent {
-            // UI language lives at the root: a locale provider above MobileDesignApp reacts to
-            // settings changes and recomposes the tree. onUiLanguageChange (from MobileDesignState)
-            // updates this state and persists it; MobileDesignState keeps a copy for its dropdown.
-            val currentUiLanguage = remember { mutableStateOf(readUiLanguage(dir)) }
-            val designState = remember {
-                MobileDesignState(
-                    initialCollapsedGroups = readCollapsedGroups(dir),
-                    onCollapsedGroupsChange = { writeCollapsedGroups(dir, it) },
-                    initialTerminalFont = readTerminalFont(dir),
-                    onTerminalFontChange = { writeTerminalFont(dir, it) },
-                    initialTerminalFontSize = readTerminalFontSize(dir),
-                    onTerminalFontSizeChange = { writeTerminalFontSize(dir, it) },
-                    initialAllowServerClipboardWrite = FLAG_CLIPBOARD_WRITE.read(dir),
-                    onAllowServerClipboardWriteChange = { writeFlag(dir, FLAG_CLIPBOARD_WRITE, it) },
-                    initialOfferSudoPassword = FLAG_OFFER_SUDO_PASSWORD.read(dir),
-                    onOfferSudoPasswordChange = { writeFlag(dir, FLAG_OFFER_SUDO_PASSWORD, it) },
-                    initialSecurityKeysEnabled = securityKeysEnabled.get(),
-                    onSecurityKeysEnabledChange = {
-                        securityKeysEnabled.set(it)
-                        writeFlag(dir, FLAG_SECURITY_KEYS, it)
-                    },
-                    initialJumpViaShellOffered = FLAG_JUMP_VIA_SHELL_OFFERED.read(dir),
-                    onJumpViaShellOfferedChange = { writeFlag(dir, FLAG_JUMP_VIA_SHELL_OFFERED, it) },
-                    initialReportTeamSessions = FLAG_REPORT_TEAM_SESSIONS.read(dir),
-                    onReportTeamSessionsChange = { writeFlag(dir, FLAG_REPORT_TEAM_SESSIONS, it) },
-                    initialTerminalAutoFit = FLAG_TERMINAL_AUTO_FIT.read(dir),
-                    onTerminalAutoFitChange = { writeFlag(dir, FLAG_TERMINAL_AUTO_FIT, it) },
-                    initialOpenFilePathsInSftp = FLAG_OPEN_FILE_PATHS.read(dir),
-                    onOpenFilePathsInSftpChange = { writeFlag(dir, FLAG_OPEN_FILE_PATHS, it) },
-                    initialHighlightCommandLine = FLAG_HIGHLIGHT_INPUT.read(dir),
-                    onHighlightCommandLineChange = { writeFlag(dir, FLAG_HIGHLIGHT_INPUT, it) },
-                    initialHighlightOutput = FLAG_HIGHLIGHT_OUTPUT.read(dir),
-                    onHighlightOutputChange = { writeFlag(dir, FLAG_HIGHLIGHT_OUTPUT, it) },
-                    initialConfirmProductionWarnings = FLAG_PROD_WARNINGS.read(dir),
-                    onConfirmProductionWarningsChange = { writeFlag(dir, FLAG_PROD_WARNINGS, it) },
-                    initialHideSessionSystemBars = FLAG_HIDE_SYSTEM_BARS.read(dir),
-                    onHideSessionSystemBarsChange = { writeFlag(dir, FLAG_HIDE_SYSTEM_BARS, it) },
-                    initialUiLanguage = currentUiLanguage.value,
-                    onUiLanguageChange = { currentUiLanguage.value = it; writeUiLanguage(dir, it) },
-                    initialAutoLock = readAutoLock(dir),
-                    onAutoLockChange = { writeAutoLock(dir, it) },
-                    initialLockOnBackground = FLAG_LOCK_ON_BACKGROUND.read(dir),
-                    onLockOnBackgroundChange = { writeFlag(dir, FLAG_LOCK_ON_BACKGROUND, it) },
-                    initialTerminalScrollback = readTerminalScrollback(dir),
-                    onTerminalScrollbackChange = { writeTerminalScrollback(dir, it) },
-                    initialTerminalCursorStyle = readTerminalCursorStyle(dir),
-                    onTerminalCursorStyleChange = { writeTerminalCursorStyle(dir, it) },
-                    initialTerminalTheme = readTerminalTheme(dir),
-                    onTerminalThemeChange = { writeTerminalTheme(dir, it) },
-                    initialCustomTerminalTheme = FLAG_CUSTOM_TERMINAL_THEME.read(dir),
-                    onCustomTerminalThemeChange = { writeFlag(dir, FLAG_CUSTOM_TERMINAL_THEME, it) },
-                    initialThemeMode = readThemeMode(dir),
-                    onThemeModeChange = { writeThemeMode(dir, it) },
+            val startup = ready.value ?: return@setContent
+            StartupContent(startup)
+        }
+    }
+
+    @Composable
+    private fun StartupContent(startup: Startup) {
+        val graph = startup.graph
+        val deps = graph.deps
+        val sessions = if (deps.transport != null) KeepAliveRuntime.sessions else null
+        // Keep locale above the app so a preference change recomposes its resources.
+        val currentUiLanguage = remember { mutableStateOf(startup.settings.uiLanguage) }
+        val designState = remember { createDesignState(startup.dir, startup.settings, currentUiLanguage) }
+        SyncSystemBarContrast(designState)
+        AppLocaleProvider(currentUiLanguage.value) {
+            SkerryTheme(mode = designState.themeMode) {
+                SessionEffects(designState, sessions)
+                MobileDesignApp(
+                    deps,
+                    keyboardInteractive = graph.keyboardInteractive,
+                    hostTrust = graph.hostTrust,
+                    state = designState,
+                    sessions = sessions,
+                    onVaultReset = graph.onVaultReset,
+                    onVaultUnlocked = graph.onVaultUnlocked,
                 )
             }
-            // System-bar icon contrast follows the APP theme, not the OS: edge-to-edge draws the
-            // app's background behind the bars, so a light app theme needs dark icons even when
-            // the OS itself is in dark mode (enableEdgeToEdge alone keys off the OS uiMode).
-            val appDark = designState.themeMode.isDark(isSystemInDarkTheme())
-            LaunchedEffect(appDark) {
-                WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !appDark
-                    isAppearanceLightNavigationBars = !appDark
+        }
+    }
+
+    private fun createDesignState(
+        dir: File,
+        settings: AndroidStartupSettings,
+        currentUiLanguage: MutableState<UiLanguage>,
+    ): MobileDesignState = MobileDesignState(
+        initialCollapsedGroups = settings.collapsedGroups,
+        onCollapsedGroupsChange = { settingsIo.writeCollapsedGroups(dir, it) },
+        initialTerminalFont = settings.terminalFont,
+        onTerminalFontChange = { settingsIo.write(File(dir, "terminal_font"), it.id) },
+        initialTerminalFontSize = settings.terminalFontSize,
+        onTerminalFontSizeChange = { settingsIo.write(File(dir, "terminal_font_size"), it.toString()) },
+        initialAllowServerClipboardWrite = settings.allowServerClipboardWrite,
+        onAllowServerClipboardWriteChange = { settingsIo.writeFlag(dir, FLAG_CLIPBOARD_WRITE, it) },
+        initialOfferSudoPassword = settings.offerSudoPassword,
+        onOfferSudoPasswordChange = { settingsIo.writeFlag(dir, FLAG_OFFER_SUDO_PASSWORD, it) },
+        initialSecurityKeysEnabled = settings.securityKeysEnabled,
+        onSecurityKeysEnabledChange = {
+            securityKeysEnabled.set(it)
+            settingsIo.writeFlag(dir, FLAG_SECURITY_KEYS, it)
+        },
+        initialJumpViaShellOffered = jumpShellPreference.isEnabled(),
+        onJumpViaShellOfferedChange = { jumpShellPreference.set(dir, it) },
+        initialReportTeamSessions = settings.reportTeamSessions,
+        onReportTeamSessionsChange = { settingsIo.writeFlag(dir, FLAG_REPORT_TEAM_SESSIONS, it) },
+        initialTerminalAutoFit = settings.terminalAutoFit,
+        onTerminalAutoFitChange = { settingsIo.writeFlag(dir, FLAG_TERMINAL_AUTO_FIT, it) },
+        initialOpenFilePathsInSftp = settings.openFilePathsInSftp,
+        onOpenFilePathsInSftpChange = { settingsIo.writeFlag(dir, FLAG_OPEN_FILE_PATHS, it) },
+        initialHighlightCommandLine = settings.highlightCommandLine,
+        onHighlightCommandLineChange = { settingsIo.writeFlag(dir, FLAG_HIGHLIGHT_INPUT, it) },
+        initialHighlightOutput = settings.highlightOutput,
+        onHighlightOutputChange = { settingsIo.writeFlag(dir, FLAG_HIGHLIGHT_OUTPUT, it) },
+        initialConfirmProductionWarnings = settings.confirmProductionWarnings,
+        onConfirmProductionWarningsChange = { settingsIo.writeFlag(dir, FLAG_PROD_WARNINGS, it) },
+        initialHideSessionSystemBars = settings.hideSessionSystemBars,
+        onHideSessionSystemBarsChange = { settingsIo.writeFlag(dir, FLAG_HIDE_SYSTEM_BARS, it) },
+        initialUiLanguage = currentUiLanguage.value,
+        onUiLanguageChange = { currentUiLanguage.value = it; settingsIo.write(File(dir, "ui_language"), it.id) },
+        initialAutoLock = settings.autoLock,
+        onAutoLockChange = { settingsIo.write(File(dir, "auto_lock"), it.id) },
+        initialLockOnBackground = settings.lockOnBackground,
+        onLockOnBackgroundChange = { settingsIo.writeFlag(dir, FLAG_LOCK_ON_BACKGROUND, it) },
+        initialTerminalScrollback = settings.terminalScrollback,
+        onTerminalScrollbackChange = { settingsIo.write(File(dir, "terminal_scrollback"), it.toString()) },
+        initialTerminalCursorStyle = settings.terminalCursorStyle,
+        onTerminalCursorStyleChange = { settingsIo.write(File(dir, "terminal_cursor_style"), it.id) },
+        initialTerminalTheme = settings.terminalTheme,
+        onTerminalThemeChange = { settingsIo.write(File(dir, "terminal_theme"), it.id) },
+        initialCustomTerminalTheme = settings.customTerminalTheme,
+        onCustomTerminalThemeChange = { settingsIo.writeFlag(dir, FLAG_CUSTOM_TERMINAL_THEME, it) },
+        initialThemeMode = settings.themeMode,
+        onThemeModeChange = { settingsIo.write(File(dir, "app_theme"), it.id) },
+    )
+
+    @Composable
+    private fun SyncSystemBarContrast(designState: MobileDesignState) {
+        // System-bar icon contrast follows the APP theme, not the OS: edge-to-edge draws the
+        // app's background behind the bars, so a light app theme needs dark icons even when
+        // the OS itself is in dark mode (enableEdgeToEdge alone keys off the OS uiMode).
+        val appDark = designState.themeMode.isDark(isSystemInDarkTheme())
+        LaunchedEffect(appDark) {
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = !appDark
+                isAppearanceLightNavigationBars = !appDark
+            }
+        }
+    }
+
+    @Composable
+    private fun SessionEffects(designState: MobileDesignState, keepAliveSessions: SessionsController?) {
+        // Terminal prefs are read at connect time; keep the process-scoped controller
+        // pointed at the live settings (it outlives this composition). A VALUE snapshot,
+        // not a closure — a closure over designState would retain this Activity after
+        // destruction for the process lifetime.
+        LaunchedEffect(
+            designState.terminalScrollback,
+            designState.terminalCursorStyle,
+            designState.allowServerClipboardWrite,
+            designState.offerSudoPassword,
+        ) {
+            KeepAliveRuntime.terminalPrefs = TerminalSessionPrefs(
+                designState.terminalScrollback,
+                designState.terminalCursorStyle,
+                clipboardWriteEnabled = designState.allowServerClipboardWrite,
+                sudoPasswordEnabled = designState.offerSudoPassword,
+            )
+        }
+        // A per-session notification tap: activate the tapped terminal AND navigate to
+        // its screen. activate() alone switches the internal active tab but leaves the
+        // user on whatever screen was up (Hosts) — the Sessions list does both steps, so
+        // a notification tap must too. Notifications are keyed by PANE id (a split pane
+        // has its own), so the lookup matches panes, not tab ids. Cleared
+        // unconditionally — a stale id (session already closed) must not wedge the state.
+        LaunchedEffect(KeepAliveRuntime.pendingSessionId) {
+            val target = KeepAliveRuntime.pendingSessionId
+            if (target != null) {
+                val sessions = keepAliveSessions
+                val tab = sessions?.tabHolding(target)
+                if (tab != null) {
+                    sessions.activate(tab.id)
+                    sessions.focusPane(tab.id, target)
+                    // Keep-alive covers terminal sessions only (VNC/RDP tabs never get
+                    // a notification), so the destination is always the terminal.
+                    designState.push(MobileRoute.Terminal)
                 }
-            }
-            AppLocaleProvider(currentUiLanguage.value) {
-                // App theme at the root: reads designState.themeMode, so a change from the theme picker
-                // recomposes the whole tree with the new palette (mirrors the desktop wiring in main.kt).
-                SkerryTheme(mode = designState.themeMode) {
-                    // Terminal prefs are read at connect time; keep the process-scoped controller
-                    // pointed at the live settings (it outlives this composition). A VALUE snapshot,
-                    // not a closure — a closure over designState would retain this Activity after
-                    // destruction for the process lifetime.
-                    LaunchedEffect(
-                        designState.terminalScrollback,
-                        designState.terminalCursorStyle,
-                        designState.allowServerClipboardWrite,
-                        designState.offerSudoPassword,
-                    ) {
-                        KeepAliveRuntime.terminalPrefs = app.skerry.ui.terminal.TerminalSessionPrefs(
-                            designState.terminalScrollback,
-                            designState.terminalCursorStyle,
-                            clipboardWriteEnabled = designState.allowServerClipboardWrite,
-                            sudoPasswordEnabled = designState.offerSudoPassword,
-                        )
-                    }
-                    // A per-session notification tap: activate the tapped terminal AND navigate to
-                    // its screen. activate() alone switches the internal active tab but leaves the
-                    // user on whatever screen was up (Hosts) — the Sessions list does both steps, so
-                    // a notification tap must too. Notifications are keyed by PANE id (a split pane
-                    // has its own), so the lookup matches panes, not tab ids. Cleared
-                    // unconditionally — a stale id (session already closed) must not wedge the state.
-                    LaunchedEffect(KeepAliveRuntime.pendingSessionId) {
-                        val target = KeepAliveRuntime.pendingSessionId
-                        if (target != null) {
-                            val sessions = keepAliveSessions
-                            val tab = sessions?.tabHolding(target)
-                            if (tab != null) {
-                                sessions.activate(tab.id)
-                                sessions.focusPane(tab.id, target)
-                                // Keep-alive covers terminal sessions only (VNC/RDP tabs never get
-                                // a notification), so the destination is always the terminal.
-                                designState.push(MobileRoute.Terminal)
-                            }
-                            KeepAliveRuntime.pendingSessionId = null
-                        }
-                    }
-                    MobileDesignApp(
-                        deps,
-                        keyboardInteractive = keyboardInteractive,
-                        hostTrust = hostTrust,
-                        state = designState,
-                        sessions = keepAliveSessions,
-                        onVaultReset = onVaultReset,
-                        // Secret migration + reload + sync session restore.
-                        onVaultUnlocked = onVaultUnlocked,
-                    )
-                }
+                KeepAliveRuntime.pendingSessionId = null
             }
         }
     }
 
-    /**
-     * Collapsed host groups, persisted across restarts: group names in `collapsed_groups`, one per
-     * line. Missing/unreadable → empty (all groups expanded). Write is best-effort.
-     */
-    private fun readCollapsedGroups(dir: File): Set<String> = runCatching {
-        File(dir, "collapsed_groups").readLines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-    }.getOrDefault(emptySet())
-
-    private fun writeCollapsedGroups(dir: File, groups: Set<String>) {
-        // Names containing newlines can't be stored one-per-line; excluded to avoid splitting the file.
-        // Snapshot taken synchronously; write happens off the UI thread.
-        val snapshot = groups.filterNot { it.contains('\n') || it.contains('\r') }.joinToString("\n")
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { File(dir, "collapsed_groups").writeText(snapshot) }
-        }
-    }
-
-    /**
-     * Terminal font (More → Appearance → Font), persisted across restarts as a stable id
-     * ([TerminalFont.id]) in `terminal_font`. Missing/unreadable/unknown → [TerminalFont.DEFAULT].
-     * Write is best-effort, off the UI thread.
-     */
-    private fun readTerminalFont(dir: File): TerminalFont = runCatching {
-        TerminalFont.fromId(File(dir, "terminal_font").readText().trim())
-    }.getOrDefault(TerminalFont.DEFAULT)
-
-    private fun writeTerminalFont(dir: File, font: TerminalFont) {
-        val id = font.id
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { File(dir, "terminal_font").writeText(id) }
-        }
-    }
-
-    /**
-     * Auto-lock idle threshold (More → Security): stable [AutoLockDuration.id] in `auto_lock`.
-     * Missing/unreadable/unknown → default (5 minutes). Write is best-effort, off the UI thread.
-     */
-    private fun readAutoLock(dir: File): AutoLockDuration = runCatching {
-        AutoLockDuration.fromId(File(dir, "auto_lock").readText().trim())
-    }.getOrDefault(AutoLockDuration.DEFAULT)
-
-    private fun writeAutoLock(dir: File, duration: AutoLockDuration) {
-        val id = duration.id
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { File(dir, "auto_lock").writeText(id) }
-        }
-    }
-
-    /**
-     * Terminal font size, px (More → Appearance → Font size): a number in `terminal_font_size`.
-     * Missing/unreadable/outside [TERMINAL_FONT_SIZE_RANGE] → [DEFAULT_TERMINAL_FONT_SIZE].
-     */
-    private fun readTerminalFontSize(dir: File): Int {
-        val px = runCatching { File(dir, "terminal_font_size").readText().trim().toInt() }
-            .getOrDefault(DEFAULT_TERMINAL_FONT_SIZE)
-        return if (px in TERMINAL_FONT_SIZE_RANGE) px else DEFAULT_TERMINAL_FONT_SIZE
-    }
-
-    private fun writeTerminalFontSize(dir: File, px: Int) {
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { File(dir, "terminal_font_size").writeText(px.toString()) }
-        }
-    }
-
-    /**
-     * Scrollback depth for new sessions (More → Appearance → Terminal): a number in
-     * `terminal_scrollback`. Missing/unreadable/outside [TERMINAL_SCROLLBACK_OPTIONS] →
-     * [DEFAULT_TERMINAL_SCROLLBACK]. Write is best-effort, off the UI thread.
-     */
-    private fun readTerminalScrollback(dir: File): Int {
-        val lines = runCatching { File(dir, "terminal_scrollback").readText().trim().toInt() }
-            .getOrDefault(DEFAULT_TERMINAL_SCROLLBACK)
-        return if (lines in TERMINAL_SCROLLBACK_OPTIONS) lines else DEFAULT_TERMINAL_SCROLLBACK
-    }
-
-    private fun writeTerminalScrollback(dir: File, lines: Int) {
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { File(dir, "terminal_scrollback").writeText(lines.toString()) }
-        }
-    }
-
-    /**
-     * Default cursor style for new sessions (More → Appearance → Terminal): stable
-     * [TerminalCursorStyle.id] in `terminal_cursor_style`. Missing/unreadable/unknown →
-     * [TerminalCursorStyle.DEFAULT]. Write is best-effort, off the UI thread.
-     */
-    private fun readTerminalCursorStyle(dir: File): TerminalCursorStyle = runCatching {
-        TerminalCursorStyle.fromId(File(dir, "terminal_cursor_style").readText().trim())
-    }.getOrDefault(TerminalCursorStyle.DEFAULT)
-
-    private fun writeTerminalCursorStyle(dir: File, style: TerminalCursorStyle) {
-        val id = style.id
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { File(dir, "terminal_cursor_style").writeText(id) }
-        }
-    }
-
-    /**
-     * UI language (More → Appearance → Language): stable id ([UiLanguage.id]) in `ui_language`.
-     * Missing/unreadable/unknown → [UiLanguage.DEFAULT] (System, follows OS locale). Write is
-     * best-effort, off the UI thread.
-     */
-    private fun readUiLanguage(dir: File): UiLanguage = runCatching {
-        UiLanguage.fromId(File(dir, "ui_language").readText().trim())
-    }.getOrDefault(UiLanguage.DEFAULT)
-
-    private fun writeUiLanguage(dir: File, language: UiLanguage) {
-        val id = language.id
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { File(dir, "ui_language").writeText(id) }
-        }
-    }
-
-    /**
-     * Terminal color theme (More → Appearance → cards): stable [TerminalTheme.id] in `terminal_theme`.
-     * Missing/unreadable/unknown → [TerminalThemes.DEFAULT]. Write is best-effort, off the UI thread.
-     */
-    private fun readTerminalTheme(dir: File): TerminalTheme = runCatching {
-        TerminalThemes.fromId(File(dir, "terminal_theme").readText().trim())
-    }.getOrDefault(TerminalThemes.DEFAULT)
-
-    private fun writeTerminalTheme(dir: File, theme: TerminalTheme) {
-        val id = theme.id
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { File(dir, "terminal_theme").writeText(id) }
-        }
-    }
-
-    /**
-     * App theme (More → Appearance → theme): stable [ThemeMode.id] in `app_theme`.
-     * Missing/unreadable/unknown → [ThemeMode.DEFAULT] (night-sea dark). Best-effort, off the UI thread.
-     */
-    private fun readThemeMode(dir: File): ThemeMode = runCatching {
-        ThemeMode.fromId(File(dir, "app_theme").readText().trim())
-    }.getOrDefault(ThemeMode.DEFAULT)
-
-    private fun writeThemeMode(dir: File, mode: ThemeMode) {
-        val id = mode.id
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { File(dir, "app_theme").writeText(id) }
-        }
-    }
-
-    private fun buildDependencies(): AppDependencies {
-        val dir = filesDir
-        val crypto = IonspinVaultCrypto()
-        val vault = FileVault(
-            dir.resolve("vault.json").absolutePath.toPath(),
-            crypto,
-            deviceId(dir),
-            FileSystem.SYSTEM,
-        ) { System.currentTimeMillis().toString() }
-        // Local (non-synced) security event log: master password changes, biometrics, unlocks. Written
-        // by the controller behind the gate; read by the More → Security section. ISO instant clock so
-        // securityMoment parses correctly.
-        val securityLog = FileSecurityLog(
-            dir.resolve("security_events.json").absolutePath.toPath(),
-            FileSystem.SYSTEM,
-            // File(...).toPath() (API 26) instead of Path.of (needs API 34) — compatible with minSdk 26.
-            harden = { app.skerry.shared.io.PrivateConfig.harden(java.io.File(it.toString()).toPath()) },
-        ) { Instant.now().toString() }
-        // Trash for the personal vault: deletions made through these stores keep a restorable
-        // snapshot (More -> Trash). Passed explicitly — the stores default to deleting outright so a
-        // team vault never grows a trash of its own.
-        val trash = TrashStore(vault)
-        // Local (non-synced) usage trail the Vault sheet reports: added / last used / copies. Ids and
-        // timestamps only, hardened like the security log above.
-        val credentialUsage = FileCredentialUsageLog(
-            dir.resolve("credential_usage.json").absolutePath.toPath(),
-            FileSystem.SYSTEM,
-            harden = { app.skerry.shared.io.PrivateConfig.harden(java.io.File(it.toString()).toPath()) },
-        ) { Instant.now().toString() }
-        val credentials = CredentialManagerController(CredentialStore(vault, trash), credentialUsage) { UUID.randomUUID().toString() }
-        // SSH transport (sshj, shared JVM source set). TOFU: a host's first key is remembered in the
-        // vault (RecordType.KNOWN_HOST, synced across devices); a key change is rejected and logged to
-        // the local (non-synced) known_hosts_mismatches so the known-hosts manager can warn and let the
-        // user accept or reject the new key.
-        val knownHostsStore = VaultKnownHostsStore(vault)
-        val mismatchStore = FileHostKeyMismatchStore(dir.resolve("known_hosts_mismatches").toPath())
-        // Live session transport: routes by connection type (SSH/Telnet/Serial). SSH carries the
-        // TOFU verifier/known-hosts; Telnet/Serial are stateless (serial unsupported on Android).
-        // Keyboard-interactive challenges (2FA codes) reach the UI through this controller; shared by
-        // every transport that authenticates, so a tunnel or container probe prompts like a session.
-        val agentPrompts = app.skerry.ui.connection.AgentSignaturePromptController()
-        val keyboardInteractive = KeyboardInteractivePromptController().also { this.keyboardInteractive = it }
-        securityKeysEnabled.set(FLAG_SECURITY_KEYS.read(dir))
-        val securityKeyPrompts = app.skerry.ui.securitykey.SecurityKeyPromptController()
-        val securityKeys = app.skerry.shared.securitykey.AndroidSecurityKeyService(this)
-        // Desktop parity: an unrecorded or changed host key/certificate is put to the user from
-        // inside the handshake, so the verifiers take the blocking view of the same controller.
-        val hostTrust = app.skerry.ui.trust.HostTrustPromptController().also { this.hostTrust = it }
-        val hostTrustDecider = hostTrust.asDecider()
-        // File-backed credentials (key/certificate kept outside the vault) are read at connect time:
-        // `content://` refs go through the Storage Access Framework, plain paths through okio. Shared
-        // by every transport that authenticates, and carrying the inspector so an expired certificate
-        // is refused here, with its date, rather than as "server rejected the credentials".
-        val certificateInspector = SshjCertificateInspector()
-        val secretFiles = AndroidSecretFileReader(
-            applicationContext,
-            OkioSecretFileReader(FileSystem.SYSTEM, homeDir = null),
-        )
-        val keyFileResolver = KeyFileResolver(files = secretFiles, inspector = certificateInspector)
-        // Certificate authorities trusted to vouch for host keys (@cert-authority); see the desktop
-        // graph for the wrapping rule.
-        val trustedCaStore = VaultTrustedCaStore(vault)
-        val sshTransport = SshjTransport(
-            HostCertificateVerifier(
-                trustedCaStore,
-                TofuHostKeyVerifier(
-                    knownHostsStore,
-                    mismatchStore,
-                    now = { Instant.now().toString() },
-                    trust = hostTrustDecider,
-                ),
-            ) { Instant.now().epochSecond },
-            keyFiles = keyFileResolver,
-            agentFactory = app.skerry.shared.ssh.vaultAgentFactory(vault, securityLog, agentPrompts::confirm),
-            keyboardInteractiveResponder = keyboardInteractive.responder,
-            securityKeys = securityKeys,
-            securityKeyPrompt = securityKeyPrompts,
-            securityKeysEnabled = { securityKeysEnabled.get() && vault.isUnlocked },
-        )
-        // One login per jump host for every session typed through its shell; the lock closes idle ones.
-        val jumpHosts = app.skerry.shared.ssh.SharedConnectionPool(sshTransport)
-        val transport = RoutingTransport(
-            ssh = sshTransport,
-            // Read per connect: the setting is this device's consent to a mode a synced profile can carry.
-            jumpShell = app.skerry.shared.jumpshell.JumpShellTransport(jumpHosts) { FLAG_JUMP_VIA_SHELL_OFFERED.read(dir) },
-        )
-        val knownHosts = KnownHostsController(knownHostsStore, mismatchStore) { Instant.now().toString() }
-        val trustedCas = TrustedCaController(
-            trustedCaStore,
-            SshjCaKeyParser(),
-            newId = { UUID.randomUUID().toString() },
-            now = { Instant.now().toString() },
-        )
-        // Host profiles are HOST records in the vault; tree order lives in a layout record. The vault
-        // is locked at startup (list is empty); the controller reloads on unlock via reload().
-        val hostStore = VaultHostStore(vault, trash = trash)
-        val hosts = HostManagerController(hostStore) { UUID.randomUUID().toString() }
-        // Biometrics: key in AndroidKeyStore, prompt hosted by this Activity. Weak reference so the
-        // store doesn't hold the Activity and returns null instead of a destroyed instance after recreate.
-        val activityRef = WeakReference(this)
-        val biometrics = VaultBiometrics(
-            vault = vault,
-            keyStore = AndroidBiometricKeyStore(applicationContext) { activityRef.get() },
-            artifacts = FileBioArtifactStore(dir.resolve("vault.bio").absolutePath.toPath(), FileSystem.SYSTEM),
-            deviceId = deviceId(dir),
-            // Verdict for devices whose keystore never authorizes an auth-bound key (#23): persisted so
-            // the settings row explains itself instead of offering a setup that cannot work.
-            support = FileBiometricSupportStore(
-                dir.resolve("vault.bio.unsupported").absolutePath.toPath(),
-                FileSystem.SYSTEM,
-                deviceId(dir),
-            ),
-        )
-        // Read-only verifier, so neither of the two transports below can establish trust in a host
-        // key — only a real session (TOFU) does. They differ on a host with no entry, because the
-        // difference is whether anyone is waiting for the answer: the connection form is driven by
-        // the user and names a host that is usually not saved yet, while activating a tunnel opens a
-        // forward with no terminal and no prompt and must not settle a host's identity on its own.
-        val probeTransport = SshjTransport(
-            HostCertificateVerifier(
-                trustedCaStore,
-                ReadOnlyHostKeyVerifier(knownHostsStore, UnknownHost.Accept),
-            ) { Instant.now().epochSecond },
-            keyFiles = keyFileResolver,
-            keyboardInteractiveResponder = keyboardInteractive.responder,
-            securityKeys = securityKeys,
-            securityKeyPrompt = securityKeyPrompts,
-            securityKeysEnabled = { securityKeysEnabled.get() && vault.isUnlocked },
-        )
-        val tunnelTransport = SshjTransport(
-            HostCertificateVerifier(
-                trustedCaStore,
-                ReadOnlyHostKeyVerifier(knownHostsStore, UnknownHost.Refuse),
-            ) { Instant.now().epochSecond },
-            keyFiles = keyFileResolver,
-            keyboardInteractiveResponder = keyboardInteractive.responder,
-            securityKeys = securityKeys,
-            securityKeyPrompt = securityKeyPrompts,
-            securityKeysEnabled = { securityKeysEnabled.get() && vault.isUnlocked },
-        )
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { tunnelScope = it }
-        val tunnels = TunnelManager(
-            store = VaultTunnelStore(vault, trash),
-            transport = tunnelTransport,
-            // useForConnect (desktop parity): a tunnel authenticates with the secret on every start.
-            resolve = { hostId -> resolveTunnelHost(hostId, findHost = hosts::find, findCredential = credentials::useForConnect) },
-            scope = scope,
-            scanTransport = probeTransport,
-        ) { UUID.randomUUID().toString() }
-        // Saved command snippets: SNIPPET records in the vault (commands may contain inline
-        // credentials, hence shared encryption and E2E sync). Run into the terminal.
-        val snippets = SnippetManager(VaultSnippetStore(vault, trash)) { UUID.randomUUID().toString() }
-        // Runbooks: RUNBOOK records in the same vault. The runner is app-scoped so a procedure
-        // survives leaving the terminal screen; the vault gate ends any run on lock.
-        val runbooks = app.skerry.ui.runbook.RunbookManager(
-            app.skerry.shared.runbook.VaultRunbookStore(vault, trash),
-        ) { UUID.randomUUID().toString() }
-        // History of past runs: RUNBOOK_RUN records next to the runbooks themselves, capped per
-        // runbook. Outcomes and timings only — never a command line or its output.
-        val runbookHistory = app.skerry.shared.runbook.VaultRunbookRunStore(vault)
-        val runbookRunner = app.skerry.ui.runbook.RunbookRunner(
-            scope = scope,
-            newId = { UUID.randomUUID().toString() },
-            onFinished = runbookHistory::record,
-        )
-        // Self-hosted sync: coordinator ties together the network client (Ktor+SRP), crypto, and vault.
-        // Server binding is persisted in sync.json (non-secret: URL/accountId/deviceId); tokens and
-        // password are not stored (re-auth via master password). deviceId is stable across records.
-        // Sync cursor persists in sync-cursor.json (incremental pull after restart).
-        // The teams coordinator is created after sync (it needs the session), but onSynced must call
-        // it: the team key arrives via a TEAM record over the regular account sync. Late binding via var.
-        val catalogReload = app.skerry.ui.vault.VaultCatalogs(
-            hosts, snippets, runbooks, tunnels, knownHosts, credentials,
-        ).reloader(vault)
-        var teamsForSync: app.skerry.ui.teams.TeamsCoordinator? = null
-        val sync = SyncCoordinator(
-            clientFactory = { url -> KtorSyncClient(url) },
-            crypto = crypto,
-            vault = vault,
-            configStore = AndroidSyncConfigStore(File(dir, "sync.json")),
-            // Reactivation rebuilds this device still owes — beside the link, not on it: a disconnect or a
-            // connect to another server must not take a debt the reconcile never paid (issue #170).
-            debtStore = AndroidReconcileDebtStore(File(dir, "sync-reconcile")),
-            // Persistent delta-sync cursor: survives restart, otherwise every start would be a full re-pull since 0.
-            syncState = FileSyncStateStore(File(dir, "sync-cursor.json").toPath()),
-            deviceIdProvider = { deviceId(dir) },
-            deviceName = android.os.Build.MODEL?.takeIf { it.isNotBlank() } ?: "Skerry Android",
-            // On sign-in the account's dataKey changes; biometrics wrapped under the old key would
-            // unlock to the wrong key (synced records would fail to decrypt). Disable it here; the user
-            // re-enables it under the new key. Return whether biometrics was enabled, so the coordinator
-            // can prompt the UI to re-register it.
-            onDataKeyAdopted = {
-                val wasEnabled = biometrics.isEnabled()
-                biometrics.disable()
-                wasEnabled
-            },
-            // Sync pulled records directly into the vault; reload managers on the main thread so
-            // synced data appears without requiring a re-visit.
-            onSynced = { types ->
-                catalogReload.reload(types)
-                if (app.skerry.shared.vault.RecordType.TEAM in types) teamsForSync?.onAccountSynced()
-            },
-            onRecordsRejected = { count -> securityLog.record(SecurityEventType.SyncRecordsRejected, count.toString()) },
-        )
-        activitySync = sync
-        // Teams (zero-knowledge record sharing between accounts): coordinator on top of the same sync
-        // session, per-team vaults in filesDir/teams (dataKey = teamKey from the account vault's TEAM
-        // record), team-sync cursors in their own file.
-        val teams = app.skerry.ui.teams.TeamsCoordinator(
-            live = { sync.currentTeamLink() },
-            vault = vault,
-            crypto = crypto,
-            teamVaults = app.skerry.shared.team.TeamVaults(
-                dir = dir.resolve("teams").absolutePath.toPath(),
-                crypto = IonspinVaultCrypto(),
-                deviceId = deviceId(dir),
-                fileSystem = FileSystem.SYSTEM,
-                // File(...).toPath() (API 26) instead of Path.of (API 34) — compatible with minSdk 26.
-                harden = { app.skerry.shared.io.PrivateConfig.harden(java.io.File(it.toString()).toPath()) },
-                now = { Instant.now().toString() },
-            ),
-            teamState = FileSyncStateStore(File(dir, "team-cursor.json").toPath()),
-            newId = { UUID.randomUUID().toString() },
-            onTeamsChanged = {
-                lifecycleScope.launch(Dispatchers.Main) {
-                    catalogReload.reload()
-                }
-            },
-        )
-        teamsForSync = teams
-        // Session sharing (relay on the sync server): the host side and the directory of the teams'
-        // live sessions. Desktop parity — same controllers over the same sync session and team keys.
-        val sessionShare = app.skerry.ui.share.SessionShareController(
-            liveLink = { sync.currentShareLink() },
-            teamKey = { teamId -> teams.teamKey(teamId) },
-            crypto = IonspinVaultCrypto(),
-            newShareId = { UUID.randomUUID().toString().lowercase() },
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-        )
-        val sharedSessions = app.skerry.ui.share.SharedSessionsController(
-            liveLink = { sync.currentShareLink() },
-            teams = { teams.teams.value.filter { it.hasKey }.map { t -> t.id to t.name } },
-            teamKey = { teamId -> teams.teamKey(teamId) },
-            crypto = IonspinVaultCrypto(),
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-        )
-        teams.onSharesChanged = { sharedSessions.refresh() }
-        // A missing team key (dropped by an older client's delta sync) is only fixed by a full re-pull.
-        teams.onKeyMissing = { sync.recoverFullPull() }
-        sync.onTeamSignal = teams::onSignal
-        // Manager reload and sync resume on unlock (the coordinator manages its own scope): the live
-        // sync paused by the lock comes back, a cold start restores the keep-connected session instead.
-        onVaultUnlocked = {
-            if (catalogReload.reload()) {
-                tunnels.startAutostart()
-                kotlinx.coroutines.withContext(Dispatchers.Default) { trash.purgeExpired() }
-                sync.resumeAfterUnlock()
-            }
-        }
-        // Clears data outside the vault on reset. The vault file is already wiped and locked, so
-        // credentials aren't touched here (secrets reload when a new vault is created). Host
-        // profiles/snippets/tunnels are vault records, already wiped by Vault.reset(); this only
-        // clears non-vault data and reflects the now-empty vault in the managers.
-        onVaultReset = { resetScope ->
-            tunnels.closeAll()
-            // The process-scoped keep-alive sessions carry credentials of the wiped vault: tear
-            // them down. The graph itself stays — it reads the current dependency slice per call,
-            // so it is not bound to the wiped instance.
-            KeepAliveRuntime.sessions?.disconnectAll()
-            // Team keys lived in the wiped vault; team vaults can no longer be opened, so lock their in-memory trace.
-            teams.lock()
-            // Reset wiped the dataKey, so the biometric artifact (`vault.bio`) and the sealed sync
-            // refresh token are wrapped under a dead key. Disable biometrics and disconnect sync so the
-            // fingerprint doesn't point at a nonexistent key and settings don't show "Linked" with no
-            // way to sign in.
-            biometrics.disable()
-            sync.disconnect()
-            // The security event log belongs to the wiped vault; always clear it on reset.
-            securityLog.clear()
-            // The usage trail names secrets the reset erased — it goes with them.
-            credentialUsage.clear()
-            // Hosts/groups are wiped with the vault on any reset; clear their local UI trace
-            // (collapsed state) too, or stale group names would remain visible.
-            writeCollapsedGroups(dir, emptySet())
-            // Factory reset: additionally clears trusted keys (non-vault) and terminal settings.
-            if (resetScope == ResetScope.Everything) {
-                knownHosts.mismatches.toList().forEach { knownHosts.reject(it) }
-                knownHosts.entries.toList().forEach { knownHosts.forget(it) }
-                writeTerminalFont(dir, TerminalFont.DEFAULT)
-                writeTerminalFontSize(dir, DEFAULT_TERMINAL_FONT_SIZE)
-                writeTerminalScrollback(dir, DEFAULT_TERMINAL_SCROLLBACK)
-                writeTerminalCursorStyle(dir, TerminalCursorStyle.DEFAULT)
-                writeTerminalTheme(dir, TerminalThemes.DEFAULT)
-                writeThemeMode(dir, ThemeMode.DEFAULT)
-                writeFlag(dir, FLAG_CLIPBOARD_WRITE, false)
-                writeFlag(dir, FLAG_REPORT_TEAM_SESSIONS, true)
-                writeFlag(dir, FLAG_PROD_WARNINGS, false)
-                writeFlag(dir, FLAG_HIDE_SYSTEM_BARS, false)
-                writeUiLanguage(dir, UiLanguage.DEFAULT)
-                writeAutoLock(dir, AutoLockDuration.DEFAULT)
-                writeFlag(dir, FLAG_LOCK_ON_BACKGROUND, true)
-            }
-            hosts.reload()
-            snippets.reload()
-            runbooks.reload()
-            tunnels.reload()
-            // The vault is locked after reset, so this clears the in-memory secret list (all() is
-            // empty on a locked vault) — desktop parity; rereads on the next vault create + unlock.
-            credentials.reload()
-        }
-        // Local AI: GGUF models in the private filesDir/models (allowBackup=false so gigabyte-sized
-        // weights don't break cloud backup); inference via Llamatik/llama.cpp arm64 in the ":llm"
-        // process (LlmHostService) so a native abort doesn't take the app down. ctx 2048 keeps the
-        // KV cache within a few hundred MiB on phone-class RAM.
-        val localModelStore = LocalModelStore(FileSystem.SYSTEM, dir.resolve("models").absolutePath.toPath())
-        val localAi = LocalAiDeps(
-            store = localModelStore,
-            downloader = ModelDownloader(FileSystem.SYSTEM, localModelStore),
-            runtime = IsolatedLlmRuntime(ServiceLlmHostLauncher(this, contextLength = 2048)),
-        )
-        return AppDependencies(
-            transport = transport,
-            jumpHosts = jumpHosts,
-            probeTransport = probeTransport,
-            vncTransport = app.skerry.shared.vnc.VncTcpTransport(),
-            rdpTransport = app.skerry.shared.rdp.RdpTcpTransport(
-                app.skerry.shared.rdp.FileRdpCertificateStore(
-                    // The app's private files directory is already 0700 to other UIDs, so the
-                    // store needs no extra hardening here (unlike the desktop's config directory).
-                    okio.Path.Companion.run { filesDir.resolve("rdp_known_certs").absolutePath.toPath() },
-                    trust = hostTrustDecider,
-                ),
-                // Playback for a profile that asks for the session's sound (MS-RDPEA).
-                audioPlayers = app.skerry.shared.audio.AndroidAudioPlayers(applicationContext),
-                // H.264 in the graphics pipeline, through the platform decoder.
-                h264Decoders = app.skerry.shared.rdp.egfx.MediaCodecH264Decoders(),
-            ),
-            // Speaker, headset, Bluetooth — what the RDP profile form offers to play on.
-            audioOutputs = app.skerry.shared.audio.AndroidAudioOutputs(applicationContext),
-            hosts = hosts,
-            vault = vault,
-            credentials = credentials,
-            knownHosts = knownHosts,
-            trustedCas = trustedCas,
-            // SSH key inspector/generator (BouncyCastle, shared JVM source set): fingerprints/generation in the Vault tab.
-            keyGenerator = BouncyCastleSshKeyGenerator(),
-            securityKeyService = securityKeys,
-            agentPrompts = agentPrompts, securityKeyPrompts = securityKeyPrompts,
-            // SSH certificate inspector (sshj): Vault → Certificates parses *-cert.pub.
-            certificateInspector = certificateInspector,
-            secretFiles = secretFiles,
-            biometrics = biometrics,
-            tunnels = tunnels,
-            snippets = snippets,
-            runbooks = runbooks,
-            runbookRunner = runbookRunner,
-            runbookHistory = runbookHistory,
-            sync = sync,
-            teams = teams,
-            sessionShare = sessionShare,
-            sharedSessions = sharedSessions,
-            securityLog = securityLog,
-            localAi = localAi,
-            // Background power management (More -> Background & lock screen). The application
-            // context, not this Activity: the setting outlives any one of them, and the pages it
-            // opens are other apps' tasks. "Are there live sessions" is asked of the process-scoped
-            // keep-alive bridge, so flipping the switch mid-session reaches the running service.
-            keepAlivePower = AndroidKeepAlivePower(applicationContext) {
-                KeepAliveRuntime.bridge?.snapshotSessions()?.isNotEmpty() == true
-            },
-        )
-    }
-
-    /** Stable device identifier for vault records (provenance + sync LWW). */
-    private fun deviceId(dir: File): String {
-        val file = File(dir, "device_id")
-        if (file.exists()) return file.readText().trim()
-        val id = UUID.randomUUID().toString()
-        file.writeText(id)
-        return id
+    private companion object {
+        val settingsIo = AndroidSettingsIo(KeepAliveRuntime.scope, Dispatchers.IO)
+        val jumpShellPreference = AndroidJumpShellPreference(settingsIo)
     }
 }

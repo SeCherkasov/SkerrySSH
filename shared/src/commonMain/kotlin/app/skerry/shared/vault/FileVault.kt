@@ -7,7 +7,6 @@ import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.serialization.json.JsonElement
 import okio.FileSystem
 import okio.Path
 
@@ -44,14 +43,12 @@ class FileVault(
     private var dataKey: DataKey? = null
     private var meta: VaultMeta? = null
     private var records = IndexedVaultRecords()
+    private var duplicateIds = emptySet<String>()
     private val catalogRevision = atomic(0L)
     override val revision: Long get() = catalogRevision.value
 
-    // Records this app version couldn't parse (unfamiliar RecordType/ConnectionType after another
-    // device upgraded, or some future format). Kept as raw JSON verbatim and re-appended on every file
-    // rewrite — otherwise a downgraded/older client would silently drop data synced by a newer version.
-    // One such record does not make the whole vault Corrupted (see [parseBody]).
-    private val unknownRecords = mutableListOf<JsonElement>()
+    // Unknown records survive rewrites and reserve their ids without entering the sync catalog.
+    private var unknownRecords = UnknownVaultRecords()
 
     override fun <T> transaction(block: () -> T): T = synchronized(lock) { block() }
 
@@ -65,6 +62,7 @@ class FileVault(
     override fun exists(): Boolean = fileSystem.exists(path)
 
     override val isUnlocked: Boolean get() = synchronized(lock) { dataKey != null }
+    override val historyGeneration: String? get() = synchronized(lock) { meta?.historyGenerationId() }
 
     override fun create(password: CharArray): Unit = synchronized(lock) {
         try {
@@ -74,9 +72,8 @@ class FileVault(
             val wrapped = crypto.wrapDataKey(masterKey, freshDataKey)
             masterKey.bytes.fill(0)
             val newMeta = VaultMeta(FORMAT_VERSION, salt, wrapped, keyCheckFor(freshDataKey))
-            unknownRecords.clear() // fresh vault from scratch — don't carry over unrecognized records from elsewhere
             try {
-                writeFile(newMeta, emptyList())
+                fileCodec.write(newMeta, emptyList(), emptyList())
             } catch (e: Throwable) {
                 freshDataKey.bytes.fill(0) // write failed — key doesn't go anywhere
                 throw e
@@ -84,6 +81,7 @@ class FileVault(
             dataKey?.bytes?.fill(0) // don't orphan the old key on repeated create
             dataKey = freshDataKey
             meta = newMeta
+            unknownRecords = UnknownVaultRecords()
             replaceRecords(emptyList())
         } finally {
             password.fill(' ')
@@ -94,9 +92,8 @@ class FileVault(
         // meta.wrappedDataKey is intentionally empty: this vault's key lives elsewhere (a TEAM
         // record in the account vault); the password-based unlock() path isn't used for these files.
         val newMeta = VaultMeta(FORMAT_VERSION, crypto.newSalt(), ByteArray(0), keyCheckFor(dataKey))
-        unknownRecords.clear()
         try {
-            writeFile(newMeta, emptyList())
+            fileCodec.write(newMeta, emptyList(), emptyList())
         } catch (e: Throwable) {
             dataKey.bytes.fill(0) // write failed — don't keep the passed-in key in memory
             throw e
@@ -104,6 +101,7 @@ class FileVault(
         this.dataKey?.bytes?.fill(0)
         this.dataKey = dataKey
         meta = newMeta
+        unknownRecords = UnknownVaultRecords()
         replaceRecords(emptyList())
     }
 
@@ -210,8 +208,12 @@ class FileVault(
         } finally {
             newMaster.bytes.fill(0)
         }
-        val versions = if (key === dataKey) session().compactedLibrary else null
-        val newMeta = VaultMeta(FORMAT_VERSION, newSalt, newWrapped, keyCheckFor(key), versions)
+        val current = session()
+        val versions = if (key === dataKey) current.compactedLibrary else null
+        val newMeta = VaultMeta(
+            FORMAT_VERSION, newSalt, newWrapped, keyCheckFor(key), versions,
+            historyGeneration = current.historyGenerationId(),
+        )
         writeFile(newMeta, updated)
         meta = newMeta
     }
@@ -250,7 +252,7 @@ class FileVault(
         dataKey = null
         meta = null
         replaceRecords(emptyList())
-        unknownRecords.clear()
+        unknownRecords = UnknownVaultRecords()
     }
 
     override fun reset(): Unit = synchronized(lock) {
@@ -261,7 +263,7 @@ class FileVault(
         meta?.wrappedDataKey?.fill(0)
         meta = null
         replaceRecords(emptyList())
-        unknownRecords.clear()
+        unknownRecords = UnknownVaultRecords()
         // mustExist=false: reset is idempotent and must not fail on an already-missing/broken file.
         fileSystem.delete(path, mustExist = false)
     }
@@ -269,6 +271,13 @@ class FileVault(
     override fun records(): List<VaultRecord> = synchronized(lock) {
         requireUnlocked()
         records.toList()
+    }
+
+    override fun recordStatus(id: String, type: RecordType): VaultRecordStatus = synchronized(lock) {
+        requireUnlocked()
+        // A previous client may already have created a readable duplicate beside an opaque row.
+        if (id in unknownRecords.ids || id in duplicateIds) VaultRecordStatus.UNAVAILABLE
+        else records.getOrNull(records.indexOfId(id)).statusFor(type)
     }
 
     override fun syncMeta(): SyncMeta? = synchronized(lock) {
@@ -297,8 +306,6 @@ class FileVault(
                 continue
             }
             if (!outranks(local, r)) continue
-            // An authentic pre-deletion ciphertext is still stale after local compaction.
-            if (versions[r.id]?.supersedes(r) == true) continue
             // Trial-decrypt before storing: the AAD binds the metadata the record claims, so a
             // compromised server can't roll a record back by replaying an old genuine ciphertext
             // with a bumped version, forge a tombstone from a live blob, or replace a readable
@@ -308,6 +315,8 @@ class FileVault(
                 rejected += r
                 continue
             }
+            // An authentic pre-deletion ciphertext is still stale after local compaction.
+            if (versions[r.id]?.supersedes(r) == true) continue
             if (index >= 0) working[index] = r else {
                 positions[r.id] = working.size
                 working += r
@@ -375,22 +384,26 @@ class FileVault(
 
     private fun store(id: String, type: RecordType, payload: ByteArray, minVersion: Long): Unit = synchronized(lock) {
         val key = requireUnlocked()
-        val currentMeta = session()
         val index = records.indexOfId(id)
+        // The first write or merge of a restored id consumes its compacted version. Subsequent
+        // edits (including each command in terminal history) already have the live clock.
+        val versions = if (index < 0) session().libraryVersions(crypto, key) else emptyMap()
         // A record is located by id ALONE, and not every id is this device's to choose: a team id, a
         // peer's account id and a scope id all arrive from the sync server. Re-typing a record in place
         // would let a server that names a team after another store's record have this client overwrite
         // it — a verified peer fingerprint replaced by a team key, and the next rotation sealed to
-        // whatever key the server publishes (#319). An id belongs to one type for its whole life.
+        // whatever key the server publishes (#319). Only physical removal releases the id.
         require(index < 0 || records[index].type == type) { "record id already holds a ${records[index].type}" }
-        val version = maxOf(if (index >= 0) records[index].version + 1 else 1L, minVersion)
+        val previous = maxOf(records.getOrNull(index)?.version ?: 0L, versions[id]?.version ?: 0L)
+        check(previous < Long.MAX_VALUE)
+        val version = maxOf(previous + 1, minVersion)
         val at = now()
         val blob = crypto.seal(key, payload, recordAad(id, type, version, deviceId, deleted = false, updatedAt = at))
         val record = VaultRecord(id, type, version, at, deviceId, deleted = false, blob = blob)
         val updated = records.toMutableList().also {
             if (index >= 0) it[index] = record else it += record
         }
-        commit(currentMeta, updated)
+        commitWithVersions(updated, versions, listOf(id))
         _localChanges.tryEmit(Unit) // commit succeeded → wake live-sync push
     }
 
@@ -426,8 +439,11 @@ class FileVault(
         val drop = ids.toHashSet()
         // Only removes TOMBSTONES from the list: a live (newer, not-yet-pushed) record with the same
         // id is kept — the next push will carry it, or unpushed data would be lost.
-        // An older device or backup can still supply a live pin under its original address.
-        val (removed, updated) = records.partition { it.id in drop && it.deleted && it.type != RecordType.KNOWN_HOST }
+        // Known-host revocations stay local even if a server requests their compaction.
+        // For CAs and credentials rememberDeletions keeps the clock without a pushable record.
+        val (removed, updated) = records.partition {
+            it.id in drop && it.deleted && it.type != RecordType.KNOWN_HOST
+        }
         if (updated.size == records.size) return@synchronized // nothing to compact — leave the file untouched
         commit(currentMeta.rememberDeletions(removed, crypto, requireUnlocked()), updated)
     }
@@ -464,6 +480,7 @@ class FileVault(
                 salt = newSalt,
                 wrappedDataKey = newWrapped,
                 keyCheck = currentMeta.keyCheck ?: keyCheckFor(key),
+                historyGeneration = currentMeta.historyGenerationId(),
             )
             writeFile(newMeta, records.toList()) // on failure meta is not swapped in
             meta = newMeta
@@ -521,19 +538,22 @@ class FileVault(
 
     private fun replaceRecords(updated: List<VaultRecord>) {
         records = IndexedVaultRecords(updated)
+        // The normal index keeps the first row. Inspect duplicates only in a malformed catalog.
+        duplicateIds = if (records.positions.size == updated.size) emptySet() else buildSet {
+            updated.forEachIndexed { index, row -> if (records.indexOfId(row.id) != index) add(row.id) }
+        }
         catalogRevision.incrementAndGet()
     }
 
     private fun writeFile(meta: VaultMeta, records: List<VaultRecord>) {
-        fileCodec.write(meta, records, unknownRecords)
+        fileCodec.write(meta, records, unknownRecords.entries)
     }
 
     /** Assigns a parsed file snapshot to the session fields (shared by [unlock]/[unlockWithDataKey]). */
     private fun adoptBody(body: ParsedVaultBody) {
         meta = body.meta
         replaceRecords(body.records)
-        unknownRecords.clear()
-        unknownRecords.addAll(body.unknown)
+        unknownRecords = UnknownVaultRecords(body.unknown)
     }
 
     /**

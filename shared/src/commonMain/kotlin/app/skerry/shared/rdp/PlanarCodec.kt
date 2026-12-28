@@ -30,28 +30,32 @@ object PlanarCodec {
         val hasAlpha = header and FLAG_NO_ALPHA == 0
         val planeSize = width * height
 
-        // Planes arrive alpha-first when present, then red, green, blue.
-        if (hasAlpha) readPlane(reader, width, height, rle)
-        val red = readPlane(reader, width, height, rle)
-        val green = readPlane(reader, width, height, rle)
-        val blue = readPlane(reader, width, height, rle)
-
-        val out = IntArray(planeSize)
-        for (i in 0 until planeSize) {
-            out[i] = OPAQUE or
-                ((red[i].toInt() and 0xFF) shl 16) or
-                ((green[i].toInt() and 0xFF) shl 8) or
-                (blue[i].toInt() and 0xFF)
+        if (!rle) {
+            // Validate every raw plane before allocating the output. Keep the input buffer intact
+            // and address each channel directly by its offset.
+            val firstPlane = reader.position
+            reader.skip(planeSize * (if (hasAlpha) 4 else 3))
+            val redOffset = firstPlane + (if (hasAlpha) planeSize else 0)
+            val greenOffset = redOffset + planeSize
+            val blueOffset = greenOffset + planeSize
+            return IntArray(planeSize) { i ->
+                opaquePixel(data[redOffset + i], data[greenOffset + i], data[blueOffset + i])
+            }
         }
-        return out
+
+        // Consume an unused alpha plane without reconstructing its vertical deltas.
+        if (hasAlpha) decodeRlePlane(reader, width, height)
+        val red = readColourPlane(reader, width, height)
+        val green = readColourPlane(reader, width, height)
+        val blue = readColourPlane(reader, width, height)
+        return IntArray(planeSize) { i -> opaquePixel(red[i], green[i], blue[i]) }
     }
 
-    /** One colour plane, raw or run-length coded, with the vertical delta coding undone. */
-    private fun readPlane(reader: RdpReader, width: Int, height: Int, rle: Boolean): ByteArray {
-        val plane = if (rle) decodeRlePlane(reader, width, height) else reader.bytes(width * height)
-        if (rle) undoVerticalDelta(plane, width, height)
-        return plane
-    }
+    private fun opaquePixel(red: Byte, green: Byte, blue: Byte): Int =
+        OPAQUE or ((red.toInt() and 0xFF) shl 16) or ((green.toInt() and 0xFF) shl 8) or (blue.toInt() and 0xFF)
+
+    private fun readColourPlane(reader: RdpReader, width: Int, height: Int): ByteArray =
+        decodeRlePlane(reader, width, height).also { undoVerticalDelta(it, width, height) }
 
     /**
      * Run-length coding within a plane, one scanline at a time — a run never crosses a row, which

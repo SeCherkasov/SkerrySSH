@@ -534,7 +534,12 @@ private const val SSH_CERT_TYPE_HOST = 2L
  * future change of its default, so a bad certificate still fails the exchange on the paths that run
  * it — one connection refused outright rather than one silently downgraded to trust-on-first-use.
  */
-private fun sshjConfig(): DefaultConfig = DefaultConfig().apply { isVerifyHostKeyCertificates = true }
+private fun sshjConfig(): DefaultConfig = DefaultConfig().apply {
+    isVerifyHostKeyCertificates = true
+    tuneCiphers()
+}
+
+internal expect fun DefaultConfig.tuneCiphers()
 
 /**
  * Whether [error] is sshj refusing a host certificate during key exchange (bad CA signature, a

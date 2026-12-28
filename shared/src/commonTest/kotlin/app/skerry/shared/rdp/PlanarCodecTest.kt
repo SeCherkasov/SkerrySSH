@@ -40,6 +40,32 @@ class PlanarCodecTest {
     }
 
     @Test
+    fun `raw alpha and colour planes preserve pixel order`() {
+        // Alpha, R, G, B planes each contain two pixels. Alpha is consumed but output stays opaque.
+        val data = byteArrayOf(
+            0x00, 0x01, 0x02,
+            0x10, 0x20,
+            0x30, 0x40,
+            0x50, 0x60,
+        )
+
+        val pixels = PlanarCodec.decode(data, width = 2, height = 1)
+
+        assertEquals(0xFF103050.toInt(), pixels[0])
+        assertEquals(0xFF204060.toInt(), pixels[1])
+    }
+
+    @Test
+    fun `truncated raw planes are rejected before decoding`() {
+        for ((header, length) in listOf(0x20 to 7, 0x00 to 9)) {
+            for (size in 1 until length) {
+                val data = ByteArray(size).also { it[0] = header.toByte() }
+                assertFailsWith<RdpProtocolException> { PlanarCodec.decode(data, width = 2, height = 1) }
+            }
+        }
+    }
+
+    @Test
     fun `a run repeats the byte before it and stops at the end of the row`() {
         // header 0x30 = no alpha + RLE. Per plane: one literal then a run of 3, twice (two rows).
         val plane = byteArrayOf(0x13, 0x7F, 0x13, 0x40)

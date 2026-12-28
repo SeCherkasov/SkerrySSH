@@ -2,6 +2,7 @@ package app.skerry.ui.mobile
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -31,9 +32,6 @@ import kotlin.test.assertTrue
  * The phone's "new connection" sheet. The desktop modal has the same job and its own test
  * ([app.skerry.ui.host.NewConnectionFormTest]) — both exist because parity is a rule here, and the
  * two forms are separate composables over one shared [app.skerry.ui.host.NewConnectionFormState].
- *
- * The sheet's Save differs from the desktop one in kind: it is always clickable and decides inside
- * whether to act, so what is checked is the outcome of pressing it, not whether it looks disabled.
  */
 @OptIn(ExperimentalTestApi::class)
 class MobileConnectionFormTest {
@@ -58,6 +56,7 @@ class MobileConnectionFormTest {
         val before = shell.hosts.hosts.map { it.id }
         openSheet()
         onField(Res.string.conn_field_name).performTextInput(NAME)
+        onNodeWithTag(UiTags.FORM_SAVE).performScrollTo().assertIsNotEnabled()
         save()
 
         assertNull(shell.hosts.hosts.firstOrNull { it.label == NAME }, "an incomplete profile was saved")

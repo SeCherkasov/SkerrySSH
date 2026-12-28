@@ -19,7 +19,6 @@ import app.skerry.shared.sync.KeyedStateStore
 import app.skerry.shared.sync.SyncSettings
 import app.skerry.shared.sync.SyncSettingsStore
 import app.skerry.shared.sync.SyncSettingsUnreadableException
-import app.skerry.shared.sync.WebAccessClient
 import app.skerry.shared.vault.MasterKey
 import app.skerry.shared.vault.RecordType
 import app.skerry.shared.vault.Vault
@@ -101,7 +100,7 @@ class SyncCoordinator(
      * Factory for one sync cycle over the active client — injection point for [runSync] tests (see
      * [SyncRunner]). `null` (prod) — the real [SyncEngine] over vault/cursor/settings.
      */
-    engineFactory: ((SyncClient) -> SyncRunner)? = null,
+    private val engineFactory: ((SyncClient) -> SyncRunner)? = null,
     /** Health-ping poll period — test injection point (prod keeps [HEALTH_POLL_MS]). */
     healthPollMs: Long = HEALTH_POLL_MS,
 ) {
@@ -264,26 +263,6 @@ class SyncCoordinator(
     // owns and no other one can resolve, so they never travel in either direction (issue #174).
     private val deviceLocal = DeviceLocalRecords(vault)
 
-    private val engineFactory: (SyncClient) -> SyncRunner = engineFactory
-        // The engine knows only the session it syncs, and a session carries no server — so the cursor is
-        // pinned to the link the cycle belongs to here, where it is known ([cursorKey], issue #242).
-        ?: { c ->
-            SyncRunner { s ->
-                // No link means no session, and this runs inside one. Refuse rather than fall back to the
-                // account id: that key is one nothing else reads any more, so a cycle filed under it would
-                // strand its progress silently and re-pull everything for good. The failure surfaces on
-                // the status like any other failed cycle.
-                val key = cursorKey() ?: error("no active link for a live session")
-                SyncEngine(
-                    c,
-                    vault,
-                    KeyedStateStore(syncState, key),
-                    settings = { settingsStore.load() },
-                    deviceLocal = deviceLocal,
-                ).sync(s)
-            }
-        }
-
     /** Sealing the refresh token under the vault dataKey for "keep connected" (see [SealedTokenCodec]). */
     private val tokens = SealedTokenCodec(crypto)
     private val recovery = SyncSessionRecovery(tokens)
@@ -302,13 +281,15 @@ class SyncCoordinator(
      * published in — one immutable value, because every pair of these that is read separately can be read
      * across a connect to another server (issue #240).
      */
-    private class LiveSession(
+    private data class LiveSession(
         val client: SyncClient,
         val session: SyncSession,
         val epoch: Long,
         val link: ServerLink,
         val team: TeamClient?,
         val share: SessionShareClient?,
+        val engine: SyncEngine,
+        val recoveryGeneration: Long = 0,
     )
 
     // @Volatile: written/read from independent coroutines on [scope] (Dispatchers.Default thread pool):
@@ -375,7 +356,7 @@ class SyncCoordinator(
     fun currentTeamLink(): TeamLink? {
         val live = liveRef ?: return null
         val team = live.team ?: return null
-        return TeamLink(live.session, team, live.link.cursorKey)
+        return TeamLink(live.session, team, live.link.cursorKey, live.recoveryGeneration)
     }
 
     private fun newLiveSession(c: SyncClient, s: SyncSession, epoch: Long, link: ServerLink): LiveSession {
@@ -385,7 +366,9 @@ class SyncCoordinator(
         }
         val team = (c as? TeamClient)?.let { AuthenticatedTeamClient(it, requests) }
         val share = (c as? SessionShareClient)?.let { AuthenticatedShareClient(it, requests) }
-        return LiveSession(c, s, epoch, link, team, share)
+        // Confirmations live exactly as long as this link, including token refreshes.
+        val engine = SyncEngine(c, vault, KeyedStateStore(syncState, link.cursorKey), settingsStore::load, deviceLocal)
+        return LiveSession(c, s, epoch, link, team, share, engine)
     }
 
     /** Refresh a rejected Teams request once, scoped to the transport and generation that began it. */
@@ -1405,7 +1388,7 @@ class SyncCoordinator(
         }
     }
 
-    /** Run one sync cycle (pull/merge/push). No-op if not connected. */
+    /** Manual recovery re-reads the server and sends every eligible record. No-op if not connected. */
     fun syncNow() = requestPull(manual = true)
 
     private fun requestPull(manual: Boolean) {
@@ -1413,7 +1396,10 @@ class SyncCoordinator(
         launchPull {
             syncMutex.withLock {
                 val live = liveRef?.takeIf { it.epoch == epoch } ?: return@withLock
-                if (manual) _status.value = SyncStatus.Busy
+                if (manual) {
+                    liveRef = live.copy(recoveryGeneration = live.recoveryGeneration + 1)
+                    _status.value = SyncStatus.Busy
+                }
                 runSyncLocked(live.client, live.session)
             }
         }
@@ -1617,7 +1603,10 @@ class SyncCoordinator(
 
     // One sync attempt + the Online bookkeeping; exceptions propagate to runSyncLocked.
     private suspend fun runSyncAttempt(c: SyncClient, s: SyncSession) {
-        val outcome = catalogRefresh.sync { engineFactory(c).sync(s) }
+        val outcome = catalogRefresh.sync {
+            val live = checkNotNull(liveRef)
+            engineFactory?.invoke(c)?.sync(s) ?: live.engine.sync(s, live.recoveryGeneration)
+        }
         retireDischargedDebt(s.accountId)
         _status.value = SyncStatus.Online(s.accountId, outcome.pushed, outcome.pulled, outcome.changedTypes)
         if (outcome.rejected > 0) runCatching { onRecordsRejected(outcome.rejected) }
@@ -1726,7 +1715,7 @@ class SyncCoordinator(
         if (live.session !== stale) return RefreshResult.StandDown
         // Same generation: a rotation is the same session with new tokens, and the subscriptions that
         // belong to it must keep running.
-        liveRef = LiveSession(live.client, fresh, live.epoch, live.link, live.team, live.share)
+        liveRef = live.copy(session = fresh)
         resealRefreshToken(fresh)
         return RefreshResult.Refreshed
     }
@@ -1872,142 +1861,44 @@ class SyncCoordinator(
         }
     }
 
-    suspend fun listDevices(): List<RemoteDevice> {
-        val (c, s) = liveSession()?.let { it.client to it.session } ?: return emptyList()
-        // Not runCatching: it would swallow CancellationException and break structured concurrency.
-        return try {
-            c.listDevices(s)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
-
-    /**
-     * The server's own view of this account — device count, stored ciphertext, instance version — for
-     * the Teams screen's Server card. Null without a session or when the call fails: the card then
-     * shows what it knows (the endpoint) and dashes for the rest, which is what an unreachable server
-     * actually means.
-     */
-    suspend fun serverSummary(): AccountSummary? {
-        val (c, s) = liveSession()?.let { it.client to it.session } ?: return null
-        return try {
-            c.accountSummary(s)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    /**
-     * Revoke another device by [deviceId] (Settings → Account). No-op without an active session.
-     * Returns `true` if the server confirmed the revoke — the UI rereads the device list on that. The
-     * UI doesn't offer revoking the current device (that's [disconnect]).
-     */
-    suspend fun revokeDevice(deviceId: String): Boolean {
-        val (c, s) = liveSession()?.let { it.client to it.session } ?: return false
-        return try {
-            c.revokeDevice(s, deviceId)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // Revoke is a security action (reaction to a lost device): a silent false is indistinguishable
-            // in the UI from "no such device", so the user doesn't know if it revoked. Signal the error via
-            // status so the Sync section shows the failure, and return false (list isn't reread).
-            _status.value = SyncStatus.Failed(SyncFailureReason.RevokeFailed, e.message)
-            false
-        }
-    }
-
-    /**
-     * Whether the account currently has a web password (Settings → Sync → Web access), or `null`
-     * when it can't be told: no session, a server too old to answer, or the request failed. `null`
-     * is not `false` — the card must not report "web access is off" for an account that has it on.
-     */
-    suspend fun webAccessEnabled(): Boolean? = try {
-        onWebAccess { c, s -> c.webAccessEnabled(s) }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        // Every failure collapses into "can't tell": the card renders it as unknown and still
-        // offers to set a password, which is the one action that works from an unknown state.
-        null
-    }
-
-    /**
-     * Set or rotate the web password — the credential that opens the browser account zone, and the
-     * only one that ever does. Not the master password: the server serving that page is the server
-     * the master password protects, so it never travels there.
-     *
-     * Owns [password] and wipes it before returning.
-     */
-    suspend fun setWebPassword(password: CharArray): WebAccessChange = try {
-        webAccessChange { c, s -> c.setWebPassword(s, password) }
-    } finally {
-        // Wiped here rather than in the client: the wire needs an immutable String, so the array is
-        // the only copy this side can actually clear. Also covers the cancelled-mid-submit path.
-        password.fill(' ')
-    }
-
-    /**
-     * Remove web access. The server closes the browser session in the same transaction, so this is
-     * both "no more sign-ins" and "the one signed in now is out".
-     */
-    suspend fun clearWebPassword(): WebAccessChange = webAccessChange { c, s -> c.clearWebPassword(s) }
-
-    /** [op] against the web-access endpoints, its failures turned into a [WebAccessChange]. */
-    private suspend fun webAccessChange(op: suspend (WebAccessClient, SyncSession) -> Unit): WebAccessChange = try {
-        onWebAccess(op)?.let { WebAccessChange.Success } ?: WebAccessChange.NotConnected
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: SyncException) {
-        val failure = syncFailure(e)
-        WebAccessChange.Failed(failure.reason, failure.detail)
-    } catch (e: Exception) {
-        WebAccessChange.Failed(SyncFailureReason.ConnectFailed, e.message)
-    }
-
-    /**
-     * Runs [op] against the account's web-access endpoints with the live session, or returns `null`
-     * when there is none (or the client doesn't speak this protocol — a team-scoped one doesn't).
-     *
-     * A 401 here is the expired short-TTL access token, not a rejection: the settings screen is
-     * typically opened long after the last sync, and the session's refresh token is still good. Same
-     * recovery [runSyncLocked] does — rotate once under [syncMutex], retry once — minus its
-     * `lockPaused` check: that one exists because a retried *sync* would throw inside the locked
-     * vault and overwrite the status, and nothing here reads the vault or writes [status].
-     */
-    private suspend fun <T> onWebAccess(op: suspend (WebAccessClient, SyncSession) -> T): T? {
-        // Client, session and generation in one locked read, and the generation re-checked before the
-        // retry: this call outlives an activation (it is a network round trip under no mutex), and the
-        // retry used to re-read the live session while still holding the client it started with — one
-        // server's client with another server's access token, and the web password in the body (#240).
-        val live = liveSession() ?: return null
-        val c = live.client
-        val web = c as? WebAccessClient ?: return null
-        val s = live.session
-        return try {
-            op(web, s)
-        } catch (e: SyncException) {
-            if (e.kind != SyncException.Kind.UNAUTHORIZED) throw e
-            val refreshed = syncMutex.withLock {
-                if (sessionEpoch != live.epoch) RefreshResult.StandDown else refreshSessionLocked(c, s)
+    private val accountManagement = SyncAccountManagement(
+        activeSession = {
+            liveSession()?.let { SyncAccountManagement.Session(it.client, it.session, it.epoch) }
+        },
+        refresh = ::refreshWebAccessSession,
+        onRevokeFailed = { epoch, failure ->
+            syncMutex.withLock {
+                if (sessionEpoch == epoch) _status.value = failure
             }
-            when (refreshed) {
-                // The rotated session, read back under the lock and only for this generation.
-                RefreshResult.Refreshed ->
-                    op(web, syncMutex.withLock { session?.takeIf { sessionEpoch == live.epoch } } ?: throw e)
-                // The refresh attempt itself failed (network/protocol): report THAT cause, the way
-                // runSyncLocked does. Rethrowing the original 401 would say the session is gone and
-                // send the user to re-enter a master password that was never the problem.
-                is RefreshResult.Failed -> throw refreshed.cause
-                // Dead: the refresh token was rejected and the session is already torn down — the
-                // 401 is the truth. StandDown: someone replaced the session under us; this call
-                // simply didn't happen, and its own 401 is the honest answer.
-                RefreshResult.Dead, RefreshResult.StandDown -> throw e
-            }
+        },
+    )
+
+    suspend fun listDevices(): List<RemoteDevice> = accountManagement.listDevices()
+
+    /** Metadata for the Server card, or null when the account could not be queried. */
+    suspend fun serverSummary(): AccountSummary? = accountManagement.serverSummary()
+
+    /** Revoke another device. Returns true if the server confirmed the revoke. */
+    suspend fun revokeDevice(deviceId: String): Boolean = accountManagement.revokeDevice(deviceId)
+
+    /** Whether the account has a web password, or null when the state could not be queried. */
+    suspend fun webAccessEnabled(): Boolean? = accountManagement.webAccessEnabled()
+
+    /** Set or rotate the web password. Owns [password] and wipes it before returning. */
+    suspend fun setWebPassword(password: CharArray): WebAccessChange = accountManagement.setWebPassword(password)
+
+    /** Remove the web password and close the account's browser session. */
+    suspend fun clearWebPassword(): WebAccessChange = accountManagement.clearWebPassword()
+
+    private suspend fun refreshWebAccessSession(live: SyncAccountManagement.Session): SyncSession? {
+        val refreshed = syncMutex.withLock {
+            if (sessionEpoch != live.epoch) RefreshResult.StandDown else refreshSessionLocked(live.client, live.session)
+        }
+        return when (refreshed) {
+            // An activation can land after refresh. Never retry with another server's token (#240).
+            RefreshResult.Refreshed -> syncMutex.withLock { session?.takeIf { sessionEpoch == live.epoch } }
+            is RefreshResult.Failed -> throw refreshed.cause
+            RefreshResult.Dead, RefreshResult.StandDown -> null
         }
     }
 

@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -24,7 +25,11 @@ internal data class VaultMeta(
     val wrappedDataKey: ByteArray,
     val keyCheck: ByteArray? = null,
     val compactedLibrary: ByteArray? = null,
+    val historyGeneration: String? = null,
 )
+
+// Legacy vaults use their original salt until the next rewrap persists it independently.
+internal fun VaultMeta.historyGenerationId(): String = historyGeneration ?: salt.toHexString()
 
 /** Root of the vault file: [VaultMeta] + encrypted records. */
 @Serializable
@@ -39,13 +44,22 @@ internal class ParsedVaultBody(
     val unknown: List<JsonElement>,
 )
 
+/** Keep future records intact even when they have no usable id. Index only their declared ids. */
+internal class UnknownVaultRecords(val entries: List<JsonElement> = emptyList()) {
+    val ids: Set<String> = entries.mapNotNullTo(mutableSetOf()) { element ->
+        val id = (element as? JsonObject)?.get("id") as? JsonPrimitive
+        id?.takeIf { it.isString }?.content
+    }
+}
+
 /** On-disk codec: direct serialization for known records, tolerant preservation of future types. */
 internal class VaultFileCodec(
     private val path: Path,
     private val fileSystem: FileSystem,
     private val harden: (Path) -> Unit,
 ) {
-    private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
+    // Indenting the numeric ciphertext arrays adds a line of whitespace per encrypted byte.
+    private val json = Json { ignoreUnknownKeys = true }
 
     fun read(): ParsedVaultBody {
         val text = fileSystem.read(path) { readUtf8() }

@@ -213,7 +213,7 @@ private fun TeamsLiveView(tc: TeamsCoordinator) {
                     onConfirm = { confirm = it },
                     onAccept = { scope.launch2 { tc.accept(selected.id); afterOp() } },
                     onDecline = { scope.launch2 { tc.decline(selected.id); afterOp() } },
-                    onSync = { scope.launch2 { tc.refresh(); tc.syncTeam(selected.id); afterOp() } },
+                    onSync = { scope.launch2 { tc.syncTeamNow(selected.id); afterOp() } },
                     onShowHistory = { showHistory = true },
                     onChangeRole = { member -> rolePicker = member },
                     onConfirmKey = { accountId -> confirmKeyFor = accountId },

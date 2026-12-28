@@ -13,6 +13,7 @@ import app.skerry.shared.team.TeamScopeRef
 import app.skerry.shared.vault.RecordType
 import app.skerry.shared.vault.Vault
 import app.skerry.shared.vault.initializeVaultCrypto
+import app.skerry.ui.sync.TeamLink
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -22,6 +23,105 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class TeamReadOnlySyncTest : TeamsPeerPinFixture() {
+    @Test
+    fun `viewer manually reloads restored history at the same tip exactly once`() = runBlocking {
+        initializeVaultCrypto()
+        val f = newFixture()
+        val ref = TeamScopeRef(teamId)
+        val key = crypto.newDataKey()
+        TeamKeyStore(f.vault).put(teamId, "Ops", TeamRole.VIEWER, key)
+        val source = assertNotNull(newFixture().teamVaults.open(ref, key))
+        source.put("restored", RecordType.HOST, byteArrayOf(7))
+        val restored = source.records().single().run {
+            RemoteRecord(id, type.name, version, updatedAt, deviceId, deleted, blob)
+        }
+        val base = FakePeerClient(self, teamId)
+        base.teams = listOf(activeTeam(TeamRole.VIEWER))
+        val starts = mutableListOf<Long>()
+        val client = object : TeamClient by base {
+            override suspend fun pullTeam(session: SyncSession, ref: TeamScopeRef, since: Long): RecordPage {
+                starts += since
+                return RecordPage(if (since == 0L) listOf(restored) else emptyList(), 7)
+            }
+
+            override suspend fun pushTeam(session: SyncSession, ref: TeamScopeRef, records: List<RemoteRecord>): RecordPage =
+                error("Viewer must not push")
+        }
+        var link = TeamLink(SyncSession(self, "access", "refresh"), client, "test-link")
+        val state = InMemorySyncStateStore().apply { setCursor(teamCursorKey(link.linkKey, ref), 7) }
+        val coord = TeamsCoordinator(
+            live = { link }, vault = f.vault, crypto = crypto, teamVaults = f.teamVaults,
+            teamState = state, newId = { error("unused") },
+        )
+        coord.refresh()
+        coord.syncSpace(ref)
+        link = link.copy(recoveryGeneration = 1)
+        coord.syncSpace(ref)
+        coord.refresh()
+        coord.syncSpace(ref)
+        assertEquals(listOf(7L, 0L, 7L, 7L), starts)
+        assertContentEquals(byteArrayOf(7), coord.spaceVault(ref)?.openPayload("restored"))
+        assertNull(coord.lastError.value)
+    }
+
+    @Test
+    fun `confirmations belong to one writable space and do not survive a demotion`() = runBlocking {
+        initializeVaultCrypto()
+        val f = newFixture()
+        val base = FakePeerClient(self, teamId)
+        val keys = TeamKeyStore(f.vault)
+        keys.put(teamId, "Ops", TeamRole.EDITOR, crypto.newDataKey())
+        base.teams = listOf(activeTeam(TeamRole.EDITOR))
+        lateinit var coord: TeamsCoordinator
+        val pushes = mutableListOf<Pair<TeamScopeRef, List<String>>>()
+        val client = object : TeamClient by base {
+            override suspend fun pullTeam(session: SyncSession, ref: TeamScopeRef, since: Long): RecordPage {
+                val record = assertNotNull(coord.spaceVault(ref))
+                    .records().first().run { RemoteRecord(id, type.name, version, updatedAt, deviceId, deleted, blob) }
+                return RecordPage(if (since == 0L) listOf(record) else emptyList(), 1)
+            }
+
+            override suspend fun pushTeam(session: SyncSession, ref: TeamScopeRef, records: List<RemoteRecord>): RecordPage {
+                pushes += ref to records.map { it.id }
+                return RecordPage(records, 1)
+            }
+        }
+        var link = TeamLink(SyncSession(self, "access", "refresh"), client, "test-link")
+        coord = TeamsCoordinator(
+            live = { link }, vault = f.vault, crypto = crypto, teamVaults = f.teamVaults,
+            teamState = InMemorySyncStateStore(), newId = { error("unused") },
+        )
+        coord.refresh()
+        keys.putScope(teamId, "prod", "Prod", crypto.newDataKey())
+        val team = TeamScopeRef(teamId)
+        val scope = TeamScopeRef(teamId, "prod")
+        for (ref in listOf(team, scope)) {
+            val vault = assertNotNull(coord.spaceVault(ref))
+            vault.put("a", RecordType.HOST, byteArrayOf(1))
+            vault.put("b", RecordType.HOST, byteArrayOf(2))
+            coord.syncSpace(ref)
+        }
+        coord.syncTeam(teamId)
+        assertEquals(listOf(team, scope), pushes.map { it.first })
+        assertNotNull(coord.spaceVault(scope)).put("b", RecordType.HOST, byteArrayOf(3))
+        coord.syncTeam(teamId)
+        assertEquals(scope to listOf("b"), pushes.last())
+        assertEquals(3, pushes.size)
+        link = link.copy(recoveryGeneration = 1)
+        coord.syncTeam(teamId)
+        coord.syncTeam(teamId)
+        assertEquals(listOf(team, scope), pushes.drop(3).map { it.first })
+        base.teams = listOf(activeTeam(TeamRole.VIEWER))
+        coord.refresh()
+        coord.syncSpace(team)
+        assertEquals(5, pushes.size)
+        base.teams = listOf(activeTeam(TeamRole.EDITOR))
+        coord.refresh()
+        coord.syncSpace(team)
+        assertEquals(team to listOf("a", "b"), pushes.last())
+        assertNull(coord.lastError.value)
+    }
+
     @Test
     fun `read-only cycles never snapshot and still merge compact and save the cursor`() = runBlocking {
         initializeVaultCrypto()

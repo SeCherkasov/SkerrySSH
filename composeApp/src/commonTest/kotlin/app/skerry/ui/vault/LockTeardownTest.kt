@@ -3,8 +3,10 @@ package app.skerry.ui.vault
 import app.skerry.shared.ssh.KeyboardInteractiveChallenge
 import app.skerry.shared.ssh.SshAuth
 import app.skerry.shared.ssh.SshTarget
+import app.skerry.shared.terminal.VaultTerminalHistoryStore
 import app.skerry.ui.terminal.TerminalSessionPrefs
 import app.skerry.ui.connection.ConnectionController
+import app.skerry.ui.connection.ConnectionUiState
 import app.skerry.ui.connection.FakeShellChannel
 import app.skerry.ui.connection.FakeSshConnection
 import app.skerry.ui.connection.FakeSshTransport
@@ -26,6 +28,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -131,16 +135,11 @@ class LockTeardownTest {
         assertTrue(closed, "the modal survives the lock and would reopen with its question already answered")
     }
 
-    /**
-     * Issue #360: the lock has to take the pane's saved sudo password with it. The offer is armed
-     * from a live session and the lock deliberately leaves that session open, so nothing below the
-     * terminal can drop it — `tearDownForLock` reaches every pane's terminal itself. Delete that
-     * call and this is the only test that notices.
-     */
-    @Test
-    fun `locking drops a pane's saved sudo password`() = runTest {
-        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
-        val channel = FakeShellChannel()
+    private fun TestScope.openSudoSession(
+        scope: CoroutineScope,
+        channel: FakeShellChannel,
+        vault: FakeVault? = null,
+    ): SessionsController {
         val sessions = SessionsController(
             newId = { "s0" },
             controllerFactory = {
@@ -148,6 +147,8 @@ class LockTeardownTest {
                     transport = FakeSshTransport(FakeSshConnection(channel)),
                     scope = scope,
                     newSessionScope = { CoroutineScope(UnconfinedTestDispatcher(testScheduler)) },
+                    history = vault?.let { VaultTerminalHistoryStore(it) },
+                    historyDispatcher = StandardTestDispatcher(testScheduler),
                     terminalPrefs = { TerminalSessionPrefs(sudoPasswordEnabled = true) },
                 )
             },
@@ -159,6 +160,46 @@ class LockTeardownTest {
             target = SshTarget(host = "web", port = 22, username = "deploy"),
             auth = SshAuth.Password("hunter2"),
         )
+        return sessions
+    }
+
+    @Test
+    fun `locking during history loading keeps the shell but revokes its sudo password before publication`() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val channel = FakeShellChannel()
+        val vault = FakeVault(exists = true).apply { unlock("master".toCharArray()) }
+        // The handshake runs inline through openShell. Only the history read is queued.
+        val sessions = openSudoSession(scope, channel, vault)
+        try {
+            val pane = assertNotNull(sessions.active).focusedPane
+            assertEquals(ConnectionUiState.Connecting, pane.controller.uiState)
+            assertNull(pane.liveTerminal)
+            tearDownForLock(tunnels = null, sessions = sessions, sync = null, snippets = null)
+            vault.lock()
+            advanceUntilIdle()
+
+            vault.unlock("master".toCharArray())
+            val terminal = assertNotNull(pane.liveTerminal)
+            terminal.attachRenderer()
+            channel.emit("[sudo] password for deploy: ".encodeToByteArray())
+            advanceUntilIdle()
+            assertTrue(terminal.awaitingSecret, "the terminal did not receive the prompt")
+            assertFalse(terminal.sudoOffer, "the deferred terminal retained the revoked password")
+            terminal.typeInput("\r")
+            advanceUntilIdle()
+            assertEquals(listOf("\r"), channel.written)
+        } finally {
+            sessions.disconnectAll()
+            scope.cancel()
+        }
+    }
+
+    /** Issue #360: an offer already armed on a live session must also end on lock. */
+    @Test
+    fun `locking drops a pane's saved sudo password`() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val channel = FakeShellChannel()
+        val sessions = openSudoSession(scope, channel)
         advanceUntilIdle()
         val terminal = sessions.active!!.focusedPane.liveTerminal!!
         // The password offer requires a surface where the user can read the prompt.
@@ -173,6 +214,7 @@ class LockTeardownTest {
         terminal.typeInput("\r")
         advanceUntilIdle()
         assertEquals(listOf("\r"), channel.written, "the saved password survived the vault lock")
+        sessions.disconnectAll()
         scope.cancel()
     }
 

@@ -4,7 +4,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from . import agents, evidence, policy, state
+from . import evidence, policy, state
 
 
 def doctor(cwd=None):
@@ -37,7 +37,6 @@ def doctor(cwd=None):
     item("display", display, "Use xvfb-run for Compose tests without DISPLAY", ui_tests)
     config = state.git(["config", "--get", "core.hooksPath"], cwd)[1].strip()
     item("git-hooks", config == "tools/harness/hooks", config or "run gate.py install-hooks")
-    item("agent-profiles", bool(agents.configuration(cwd)), "explicit model/effort profiles loaded", True)
     item("legacy-state", not Path(state.git_dir(cwd), "skerry-gate/state.json").exists(),
          "old receipts are preserved for history, never accepted as v2 evidence")
     return checks

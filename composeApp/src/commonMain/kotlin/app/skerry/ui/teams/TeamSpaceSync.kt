@@ -12,14 +12,17 @@ import app.skerry.shared.team.TeamScopeRef
 import app.skerry.shared.team.TeamMemberStatus
 import app.skerry.shared.team.TeamSummary
 import app.skerry.shared.team.TeamScopedSyncClient
+import app.skerry.shared.vault.Vault
 import app.skerry.ui.sync.TeamLink
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** Owns a space cycle's account/link/epoch boundary, including the engine's cursor write. */
 internal class TeamSpaceSync(
@@ -27,11 +30,12 @@ internal class TeamSpaceSync(
     private val spaces: TeamSpaces,
     private val mutex: Mutex,
     private val state: SyncStateStore,
-    private val published: (TeamScopeRef, Int) -> Unit,
+    private val dispatcher: CoroutineDispatcher,
+    private val published: (ref: TeamScopeRef, changed: Boolean, completed: Boolean) -> Unit,
 ) {
     private val generation = MutableStateFlow(0L)
 
-    private val membership = MutableStateFlow<WritableMembership?>(null)
+    private val membership = MutableStateFlow<Membership?>(null)
 
     fun invalidate() {
         generation.update { it + 1 }
@@ -44,60 +48,116 @@ internal class TeamSpaceSync(
         val link = live() ?: throw CancellationException("Team link ended")
         val captured = generation.value
         current()
-        membership.value = WritableMembership(
-            captured, link.linkKey, session.accountId, client,
-            teams.filter { it.status == TeamMemberStatus.ACTIVE && it.role.canWrite }.mapTo(mutableSetOf()) { it.id },
-        )
+        val active = teams.filter { it.status == TeamMemberStatus.ACTIVE }
+        membership.update { previous ->
+            val sameLink = previous?.takeIf { it.matches(captured, link) }
+            Membership(
+                captured, link.linkKey, session.accountId, client,
+                active.associate { team ->
+                    val writable = team.role.canWrite
+                    val retained = sameLink?.teams?.get(team.id)?.takeIf { it.writable == writable }
+                    team.id to (retained ?: TeamSession(writable))
+                },
+            )
+        }
     }
 
-    fun canWrite(teamId: String): Boolean {
-        val known = membership.value ?: return false
-        val link = live() ?: return false
-        return known.generation == generation.value && known.linkKey == link.linkKey &&
-            known.accountId == link.session.accountId && known.client === link.client &&
-            teamId in known.teams
+    fun canWrite(teamId: String): Boolean = teamSession(teamId)?.writable == true
+
+    private fun teamSession(teamId: String): TeamSession? {
+        val link = live() ?: return null
+        return membership.value?.takeIf { it.matches(generation.value, link) }?.teams?.get(teamId)
     }
 
-    private class WritableMembership(
+    private class Membership(
         val generation: Long,
         val linkKey: String,
         val accountId: String,
         val client: TeamClient,
-        val teams: Set<String>,
-    )
+        val teams: Map<String, TeamSession>,
+    ) {
+        fun matches(current: Long, link: TeamLink) = generation == current && linkKey == link.linkKey &&
+            accountId == link.session.accountId && client === link.client
+    }
+
+    // Only sync touches the engines, under mutex. Viewers retain their recovery generation.
+    // A write permission change discards even confirmations from a request still in flight.
+    private class TeamSession(val writable: Boolean) {
+        val spaces = mutableMapOf<TeamScopeRef, SpaceEngine>()
+    }
+
+    private class SpaceEngine(val vault: Vault, val epoch: Int, val engine: SyncEngine) {
+        // Both account-wide and team-only requests advance the same per-space recovery counter.
+        var teamRecoveries = 0L
+    }
 
     fun guard(session: SyncSession, client: TeamClient): () -> Unit {
-        val link = live() ?: throw CancellationException("Team link ended")
+        val linkKey = live()?.linkKey ?: throw CancellationException("Team link ended")
+        val accountId = session.accountId
         val captured = generation.value
         return {
             val current = live() ?: throw CancellationException("Team link ended")
             if (captured != generation.value) throw CancellationException("Team account locked")
-            if (current.linkKey != link.linkKey || current.session.accountId != session.accountId || current.client !== client) {
+            if (current.linkKey != linkKey || current.session.accountId != accountId || current.client !== client) {
                 throw CancellationException("Team link changed")
             }
         }.also { it() }
     }
 
-    suspend fun sync(ref: TeamScopeRef) {
+    suspend fun sync(ref: TeamScopeRef, manual: Boolean) {
         val link = live() ?: return
         val current = guard(link.session, link.client)
         mutex.withLock {
-            current()
-            val vault = spaces.vaultResettingStale(ref) ?: return
-            val epoch = spaces.epoch(ref)
-            val valid = {
-                current()
-                if (!vault.isUnlocked || spaces.key(ref) == null || spaces.epoch(ref) != epoch) {
-                    throw CancellationException("Team space changed")
+            // Keep both signals across prompt cancellation on the dispatcher hop. A committed
+            // page refreshes the catalog even if the rest of the cycle never completes.
+            var changed = false
+            var completed = false
+            try {
+                withContext(dispatcher) {
+                    current()
+                    completed = syncLocked(ref, link, current, manual) { changed = true }
+                }
+            } finally {
+                if (completed || changed) {
+                    current()
+                    published(ref, changed, completed)
                 }
             }
-            val scoped = TeamScopedSyncClient(link.client, ref)
-            val client = GuardedSpaceClient(scoped, valid)
-            val cursor = GuardedSpaceState(KeyedStateStore(state, teamCursorKey(link.linkKey, ref)), valid)
-            val outcome = SyncEngine(client, vault, cursor, canPush = { canWrite(ref.teamId) }).sync(link.session)
-            valid()
-            published(ref, outcome.pulled)
         }
+    }
+
+    private suspend fun syncLocked(
+        ref: TeamScopeRef,
+        link: TeamLink,
+        current: () -> Unit,
+        manual: Boolean,
+        onChanged: () -> Unit,
+    ): Boolean {
+        val vault = spaces.vaultResettingStale(ref) ?: return false
+        val epoch = spaces.epoch(ref)
+        val valid = {
+            current()
+            if (!vault.isUnlocked || spaces.key(ref) == null || spaces.epoch(ref) != epoch) {
+                throw CancellationException("Team space changed")
+            }
+        }
+        val team = teamSession(ref.teamId)
+        val cached = team?.spaces?.get(ref)?.takeIf { it.vault === vault && it.epoch == epoch }
+        val space = cached ?: run {
+            val client = GuardedSpaceClient(TeamScopedSyncClient(link.client, ref), valid)
+            val cursor = GuardedSpaceState(KeyedStateStore(state, teamCursorKey(link.linkKey, ref)), valid)
+            val engine = SyncEngine(client, vault, cursor, canPush = { team?.writable == true && teamSession(ref.teamId) === team })
+            SpaceEngine(vault, epoch, engine).also { team?.spaces?.put(ref, it) }
+        }
+        if (manual) space.teamRecoveries++
+        val revision = vault.revision
+        try {
+            space.engine.sync(link.session, link.recoveryGeneration + space.teamRecoveries)
+        } finally {
+            valid()
+            if (vault.revision != revision) onChanged()
+        }
+        return true
     }
 }
 

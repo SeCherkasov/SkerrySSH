@@ -62,6 +62,8 @@
     <string name="conn_save">Speichern</string>
     <string name="conn_save_changes">Änderungen speichern</string>
     <string name="conn_save_connection">Verbindung speichern</string>
+    <string name="conn_save_failed">Verbindung konnte nicht gespeichert werden. Prüfe den Tresor und versuche es erneut.</string>
+    <string name="conn_refresh_failed">Verbindung gespeichert. Die Liste konnte nicht aktualisiert werden.</string>
     <string name="conn_create">Erstellen</string>
     <string name="conn_footer_encrypted">Im Tresor verschlüsselt</string>
 

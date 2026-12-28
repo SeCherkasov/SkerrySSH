@@ -10,7 +10,7 @@ from pathlib import Path
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from harness import agents, capabilities, checks, environment, evidence, policy, reviews, runner, state
+from harness import capabilities, checks, environment, evidence, policy, reviews, runner, state
 
 
 def debt(mode="final", cwd=None):
@@ -39,15 +39,18 @@ def dispatch(args):
     if args.command == "plan":
         stages = [{"name": s.name, "command": list(s.command), "current": evidence.current(s),
                    "modules": list(s.modules)} for s in policy.plan(args.mode)]
-        return result(f"{args.mode} plan", {"task": policy.classify(), "stages": stages,
-                                             "agents": agents.plan(focus=args.focus, ecc_root=args.ecc_root)}), 0
+        data = {"task": policy.classify(), "stages": stages,
+                "capabilities": capabilities.plan(focus=args.focus, ecc_root=args.ecc_root)}
+        return result(f"{args.mode} plan", data), 0
     if args.command == "skill-plan":
         return result("ECC guidance selected by scope and explicit task focus",
                       capabilities.plan(focus=args.focus, ecc_root=args.ecc_root)), 0
-    if args.command in ("reviewers", "agent-plan"):
-        data = agents.plan(focus=args.focus, ecc_root=args.ecc_root)
-        data["delta"] = {name: reviews.delta(name) for name in policy.reviewers()}
-        return result("explicit agent dispatch profiles", data, reviews.debt()), 0
+    if args.command == "reviewers":
+        names = policy.reviewers()
+        data = {"reviewers": [{"reviewer": name, "prompt": reviews.prompt(name)} for name in names],
+                "delta": {name: reviews.delta(name) for name in names},
+                "capabilities": capabilities.plan(focus=args.focus, ecc_root=args.ecc_root)}
+        return result("required reviewers and optional ECC guidance", data, reviews.debt()), 0
     if args.command == "doctor":
         items = environment.doctor()
         errors = [i["name"] + ": " + i["detail"] for i in items if i["status"] == "error"]
@@ -90,11 +93,13 @@ def dispatch(args):
         return result("RED recorded; implement the fix and keep the regression unchanged"), 0
     if args.command == "review-start":
         pending = reviews.start(args.reviewer, extra_reason=args.extra_round_reason)
-        pending["dispatch"] = agents.profile(args.reviewer, focus=args.focus, ecc_root=args.ecc_root)
+        pending["prompt"] = reviews.prompt(args.reviewer)
+        pending["capabilities"] = capabilities.plan(focus=args.focus, ecc_root=args.ecc_root,
+                                                     role=args.reviewer)
         pending["delta"] = reviews.delta(args.reviewer)
         pending["report_template"] = {"schema": 1, "token": pending["token"],
                                       "reviewer": args.reviewer, "summary": "", "findings": []}
-        return result("review launched snapshot; give this token and dispatch profile to the reviewer", pending), 0
+        return result("review snapshot recorded; give the request and prompt to the reviewer", pending), 0
     if args.command == "review":
         report_path = Path(args.file)
         if report_path.stat().st_size > 200_000:
@@ -110,9 +115,6 @@ def dispatch(args):
     if args.command == "install-hooks":
         environment.install_hooks()
         return result("Git pre-commit/pre-push hooks configured for this clone"), 0
-    if args.command == "sync-agents":
-        return result("local Codex reviewers generated from portable prompts and dispatch profiles",
-                      artifacts=agents.sync_configs()), 0
     if args.command == "guard":
         environment.guard(args.action, sys.stdin.read() if args.action == "push" else "")
         return result("delivery verified"), 0
@@ -123,10 +125,10 @@ def parser():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("status", "verify", "plan", "run", "doctor", "checks", "task", "red", "reviewers",
-                 "agent-plan", "skill-plan", "review-start", "review", "resolve", "install-hooks", "sync-agents", "guard"):
+                 "skill-plan", "review-start", "review", "resolve", "install-hooks", "guard"):
         command = commands.add_parser(name)
         command.add_argument("--json", action="store_true")
-        if name in ("plan", "agent-plan", "skill-plan", "reviewers", "review-start"):
+        if name in ("plan", "skill-plan", "reviewers", "review-start"):
             command.add_argument("--focus", action="append", choices=tuple(capabilities.ROUTES), default=[],
                                  help="Task semantics paths cannot infer; repeat to add topics")
             command.add_argument("--ecc-root", help="Installed ECC plugin directory; overrides ECC_PLUGIN_ROOT")
@@ -178,7 +180,7 @@ def main(argv=None):
         print(json.dumps(output, indent=2))
     else:
         print(output["summary"])
-        if args.command in ("plan", "reviewers", "agent-plan", "skill-plan", "doctor", "review-start"):
+        if args.command in ("plan", "reviewers", "skill-plan", "doctor", "review-start"):
             print(json.dumps(output.get("data", {}), indent=2))
         for action in output["next_actions"]:
             print("  owed: " + action)

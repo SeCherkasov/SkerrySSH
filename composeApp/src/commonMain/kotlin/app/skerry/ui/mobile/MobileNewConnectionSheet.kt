@@ -26,6 +26,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,7 +68,8 @@ import app.skerry.ui.generated.resources.conn_field_domain
 import app.skerry.ui.generated.resources.conn_field_display
 import app.skerry.ui.generated.resources.conn_field_image_quality
 import app.skerry.ui.generated.resources.conn_field_username
-import app.skerry.ui.generated.resources.conn_save_changes
+import app.skerry.ui.host.rememberConnectionSave
+import app.skerry.ui.sync.SyncFormError
 import app.skerry.ui.generated.resources.conn_save_connection
 import app.skerry.ui.generated.resources.conn_subtitle_mobile
 import app.skerry.ui.generated.resources.conn_tag_add_placeholder
@@ -133,12 +135,8 @@ fun MobileNewConnectionSheet(state: MobileDesignState) {
             else -> NewConnectionFormState.forSection(section)
         }
     }
-    val canSave = hosts == null || form.canSave
-    // Guards a repeated Save (double tap) before the sheet closes — otherwise a duplicate secret+host in
-    // the vault (same as desktop). Keyed on editHost together with form: switching target resets the guard.
-    var submitting by remember(editHost, duplicateOf) { mutableStateOf(false) }
     // Uncommitted tag input (pill not yet created); Save flushes it so it isn't lost.
-    var tagDraft by remember(editHost, duplicateOf) { mutableStateOf("") }
+    var tagDraft by remember(form) { mutableStateOf("") }
     // Whether the "New group" dialog is open — kept at the sheet level so the overlay renders at
     // the root (not inside the form's scroll) and rises correctly above the keyboard.
     var createGroupOpen by remember(editHost, duplicateOf) { mutableStateOf(false) }
@@ -159,73 +157,59 @@ fun MobileNewConnectionSheet(state: MobileDesignState) {
     ) {
         browser?.reset()
     }
-    val onSave = {
-        if (submitting) {
-            // Repeated tap before close — ignored.
-        } else if (hosts == null) {
-            state.closeSheet() // mock/preview: nowhere to save
-        } else if (form.canSave) {
-            submitting = true
-            if (tagDraft.isNotBlank()) { form.addTag(tagDraft); tagDraft = "" }
-            // A new secret is created only with a live keychain (otherwise it would sit in the vault
-            // unlinked to a host); ASK/mock path -> credentialId = null. EXISTING binding is passed
-            // through as-is (not recreated), same in edit mode.
-            val credentialId = form.resolveCredentialId(saveCredential = { draft -> credentials?.save(draft) })
-            // editHost?.id != null -> update the existing profile in place, otherwise create a new one.
-            hosts.save(form.toDraft(id = editHost?.id, credentialId = credentialId))
-            // The secret is already sealed into the vault — drop the form state's references to it,
-            // shrinking the key/password's lifetime in the heap (a JVM String can't be zeroed in
-            // place, but the reference is dropped).
-            form.password = ""; form.privateKeyPem = ""; form.passphrase = ""
-            state.closeSheet()
-        }
-    }
+    val save = rememberConnectionSave(
+        form, editHost?.id, Res.string.conn_save_connection,
+        flushTags = { form.addTag(tagDraft); tagDraft = "" },
+        dismiss = state::closeSheet,
+    )
 
+    val scroll = rememberScrollState()
     // Fixed-height panel (0.92 of the screen), scrollable; the shared sheet chrome lives in MobileBottomSheet.
     MobileBottomSheet(
-        onDismiss = state::closeSheet,
+        onDismiss = save.onDismiss,
         panelModifier = Modifier
             .fillMaxHeight(0.92f)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scroll)
             .padding(start = 22.dp, end = 22.dp, bottom = 30.dp),
     ) {
         Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                val remote = section == HostSection.RemoteDesktops
-                Txt(
-                    stringResource(
-                        when {
-                            editHost != null && remote -> Res.string.conn_title_edit_desktop
-                            editHost != null -> Res.string.conn_title_edit
-                            remote -> Res.string.conn_title_new_desktop
-                            else -> Res.string.conn_title_new
-                        },
-                    ),
-                    color = Skerry.colors.text, size = 20.sp, weight = FontWeight.Bold,
-                )
-                Sym(
-                    "close",
-                    contentDescription = stringResource(Res.string.shell_tip_close),
-                    size = 24.sp,
-                    color = Skerry.colors.dim,
-                    modifier = Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = state::closeSheet,
-                    ),
-                )
-            }
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            val remote = section == HostSection.RemoteDesktops
             Txt(
-                stringResource(Res.string.conn_subtitle_mobile),
-                color = Skerry.colors.dim,
-                size = 12.5.sp,
-                lineHeight = 18.sp,
-                modifier = Modifier.padding(top = 4.dp, bottom = 18.dp),
+                stringResource(
+                    when {
+                        editHost != null && remote -> Res.string.conn_title_edit_desktop
+                        editHost != null -> Res.string.conn_title_edit
+                        remote -> Res.string.conn_title_new_desktop
+                        else -> Res.string.conn_title_new
+                    },
+                ),
+                color = Skerry.colors.text, size = 20.sp, weight = FontWeight.Bold,
             )
+            Sym(
+                "close",
+                contentDescription = stringResource(Res.string.shell_tip_close),
+                size = 24.sp,
+                color = Skerry.colors.dim,
+                modifier = Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = save.onDismiss,
+                ),
+            )
+        }
+        Txt(
+            stringResource(Res.string.conn_subtitle_mobile),
+            color = Skerry.colors.dim,
+            size = 12.5.sp,
+            lineHeight = 18.sp,
+            modifier = Modifier.padding(top = 4.dp, bottom = 18.dp),
+        )
 
+        if (save.editable) {
             val namePlaceholder = if (section == HostSection.RemoteDesktops) "lab-desktop" else "prod-web-01"
             MobileFormField(stringResource(Res.string.conn_field_name)) { MobileFormInput(form.name, { form.name = it }, namePlaceholder) }
             Spacer(Modifier.height(14.dp))
@@ -399,23 +383,35 @@ fun MobileNewConnectionSheet(state: MobileDesignState) {
                 Spacer(Modifier.height(14.dp))
                 MobileFormField(stringResource(Res.string.conn_field_ai_policy_short)) { AiPolicyPills(form) }
             }
-
-            Spacer(Modifier.height(22.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (canSave) Skerry.colors.cyan else Skerry.colors.cyan.copy(alpha = 0.4f))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onSave)
-                    .testTag(UiTags.FORM_SAVE)
-                    .padding(15.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Txt(if (editHost != null) stringResource(Res.string.conn_save_changes) else stringResource(Res.string.conn_save_connection), color = Skerry.colors.ink, size = 16.sp, weight = FontWeight.Bold)
+        }
+        SyncFormError(save.error)
+        LaunchedEffect(save.error) {
+            if (save.error != null) {
+                // The short busy sheet reset the scroll range. Wait for the restored fields to be
+                // measured before bringing the error and retry button back into view.
+                withFrameNanos {}
+                scroll.scrollTo(scroll.maxValue)
             }
+        }
+        Spacer(Modifier.height(22.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (save.enabled) Skerry.colors.cyan else Skerry.colors.cyan.copy(alpha = 0.4f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() }, indication = null,
+                    enabled = save.enabled, onClick = save.onClick,
+                )
+                .testTag(UiTags.FORM_SAVE)
+                .padding(15.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Txt(save.label, color = Skerry.colors.ink, size = 16.sp, weight = FontWeight.Bold)
+        }
     }
     // "New group" overlay is a sibling above the sheet (its own full-screen scrim), so it rises correctly above the keyboard.
-    if (createGroupOpen) {
+    if (save.editable && createGroupOpen) {
         MobileGroupCreateDialog(
             onDismiss = { createGroupOpen = false },
             onCreate = { name -> form.group = name.trim(); createGroupOpen = false },

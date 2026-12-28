@@ -22,6 +22,7 @@ class Sandbox:
                         ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(ROOT / ".agents/reviewers", Path(self.path, ".agents/reviewers"))
         self.write("README.md", "seed\n")
+        self.write(".gitignore", "__pycache__/\n")
         self.commit("seed")
 
     def git(self, *args):

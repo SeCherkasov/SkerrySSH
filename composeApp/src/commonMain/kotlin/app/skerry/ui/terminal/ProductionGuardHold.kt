@@ -196,7 +196,7 @@ class ProductionGuardHold {
         // apart from it: it is text the client tracked, not text the host drew, and it is by
         // definition not all of the line.
         val partial = guesses.partial
-        val prefix = partial?.let { ProductionGuard.inspect(listOf(it.classify), policy) }
+        val prefix = partial?.let { inspectDraft(it.classify) }
         val guessed = ProductionGuard.worse(seen, prefix)
         var guarded = ProductionGuard.worse(ownFinding, guessed)
         // Only when no rule found a reason: input the classifier could not fully read — a line past
@@ -207,7 +207,7 @@ class ProductionGuardHold {
         var overflowedScreen = false
         if (guarded == null) {
             val blockOverflow = ProductionGuard.overflow(input.text, policy)
-            val joinOverflow = partial?.let { ProductionGuard.overflow(it.classify, policy) }
+            val joinOverflow = partial?.let { ProductionGuard.overflow(it.classify, policy, wholeDraft = true) }
             // The screen's own candidates need the same net: the visible shell line — a soft-wrap
             // join now — can run past what any rule reads, and a recalled command whose risk sits
             // beyond the classifier's window used to leave with no dialog at all.
@@ -221,7 +221,7 @@ class ProductionGuardHold {
         // no drawable form there is nothing to put here: standing another finding in its place would
         // pair one line with another's reason, which is the shape this whole change removes.
         val fromPrefix = guarded === prefix || overflowedPrefix
-        val rawFound = if (fromPrefix) partial?.onLine else guarded.command
+        val rawFound = if (fromPrefix) partial?.drawableFinding(guarded.command) else guarded.command
         val presented = rawFound?.let(present)
         val found = Found(
             text = presented,
@@ -243,6 +243,23 @@ class ProductionGuardHold {
             screenCut = guesses.screenCut,
         )
         return true
+    }
+
+    private fun inspectDraft(text: String): GuardedCommand? {
+        // A pipeline can continue across a newline. Individual rows also need their own
+        // inspection window when the draft is longer than the whole-command limit.
+        val whole = ProductionGuard.inspect(text, policy)
+        if ('\n' !in text && '\r' !in text) return whole
+        val rows = ProductionGuard.inspectCandidates(ProductionGuard.candidatesOf(text), policy)
+        return ProductionGuard.worse(whole, rows)
+    }
+
+    private fun PartialGuess.drawableFinding(command: String): String? {
+        val tracked = onLine ?: return null
+        if (tracked == command || ('\r' !in tracked && '\n' !in tracked)) return tracked
+        // Keep a late finding visible beside a clipped multiline quote if it came from the
+        // tracked draft itself. The join with the new keystrokes may be only a guess.
+        return command.takeIf { it.isNotBlank() && tracked.lineSequence().any { row -> row.trim().startsWith(it) } }
     }
 
     /**
