@@ -28,8 +28,11 @@ import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import java.nio.file.Files
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -65,6 +68,10 @@ class SyncCoordinatorWebAccessTest {
 
         /** Set to park a call inside the client: completed once it is entered, then it never returns. */
         var entered: CompletableDeferred<Unit>? = null
+
+        var deviceFailure: Exception? = null
+        val device = RemoteDevice("remote", "Remote", 1, 2, revoked = false, current = false)
+        val summary = AccountSummary(1, 1, 1, 100, "test")
 
         override suspend fun webAccessEnabled(session: SyncSession): Boolean {
             guard(session)
@@ -117,9 +124,20 @@ class SyncCoordinatorWebAccessTest {
         override suspend fun fetchWrappedDataKey(session: SyncSession): ByteArray = nope()
         override suspend fun pull(session: SyncSession, since: Long): RecordPage = nope()
         override suspend fun push(session: SyncSession, records: List<RemoteRecord>): RecordPage = nope()
-        override suspend fun listDevices(session: SyncSession): List<RemoteDevice> = nope()
-        override suspend fun accountSummary(session: SyncSession): AccountSummary = nope()
-        override suspend fun revokeDevice(session: SyncSession, deviceId: String): Boolean = nope()
+        override suspend fun listDevices(session: SyncSession): List<RemoteDevice> {
+            deviceFailure?.let { throw it }
+            return listOf(device)
+        }
+
+        override suspend fun accountSummary(session: SyncSession): AccountSummary {
+            deviceFailure?.let { throw it }
+            return summary
+        }
+
+        override suspend fun revokeDevice(session: SyncSession, deviceId: String): Boolean {
+            deviceFailure?.let { throw it }
+            return deviceId == device.id
+        }
         override suspend fun startPairing(session: SyncSession, encryptedDataKey: ByteArray): PairingTicket = nope()
         override suspend fun claimPairing(code: String, device: DeviceInfo): PairingResult = nope()
         private fun nope(): Nothing = throw NotImplementedError("the web-access flow should not call this")
@@ -147,6 +165,82 @@ class SyncCoordinatorWebAccessTest {
         sut.connect(serverUrl, account, password.toCharArray())
         sut.status.awaitStatus("the status to come Online") { it is SyncStatus.Online }
         return sut
+    }
+
+    @Test
+    fun `a delayed revoke failure cannot overwrite the disconnected status`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val client = object : SyncClient by FakeWebAccessClient() {
+            override suspend fun revokeDevice(session: SyncSession, deviceId: String): Boolean {
+                entered.complete(Unit)
+                finish.await()
+                error("old server unavailable")
+            }
+        }
+        val sut = connected(client)
+        try {
+            val result = async { sut.revokeDevice("remote") }
+            entered.await()
+            sut.disconnect()
+            sut.status.awaitStatus("disconnect") { it == SyncStatus.Disabled }
+            finish.complete(Unit)
+            assertFalse(result.await())
+            assertEquals<SyncStatus>(SyncStatus.Disabled, sut.status.value)
+        } finally {
+            finish.complete(Unit)
+            sut.close()
+        }
+    }
+
+    @Test
+    fun `device and summary reads degrade silently while revoke reports the failure`() = runBlocking {
+        val client = FakeWebAccessClient()
+        val session = SyncSession(account, accessToken = "access", refreshToken = "refresh")
+        val failures = mutableListOf<SyncStatus.Failed>()
+        val sut = SyncAccountManagement(
+            activeSession = { SyncAccountManagement.Session(client, session, epoch = 0) },
+            refresh = { error("device and summary calls do not refresh") },
+            onRevokeFailed = { _, failure -> failures.add(failure) },
+        )
+        assertEquals(listOf(client.device), sut.listDevices())
+        assertEquals(client.summary, sut.serverSummary())
+        assertTrue(sut.revokeDevice(client.device.id))
+        assertFalse(sut.revokeDevice("missing"))
+        assertTrue(failures.isEmpty())
+
+        client.deviceFailure = SyncException(SyncException.Kind.UNAUTHORIZED, "expired")
+        assertTrue(sut.listDevices().isEmpty())
+        assertNull(sut.serverSummary())
+        assertTrue(failures.isEmpty())
+        assertFalse(sut.revokeDevice(client.device.id))
+        assertEquals(listOf(SyncStatus.Failed(SyncFailureReason.RevokeFailed, "expired")), failures)
+
+        client.deviceFailure = CancellationException("cancelled")
+        assertFailsWith<CancellationException> { sut.listDevices() }
+        assertFailsWith<CancellationException> { sut.serverSummary() }
+        assertFailsWith<CancellationException> { sut.revokeDevice(client.device.id) }
+        assertEquals(1, failures.size)
+    }
+
+    @Test
+    fun `a web-access request still rejected after refresh is tried only twice`() = runBlocking {
+        val client = FakeWebAccessClient(failWith = SyncException(SyncException.Kind.UNAUTHORIZED, "expired"))
+        val stale = SyncSession(account, accessToken = "access", refreshToken = "refresh")
+        var refreshes = 0
+        val sut = SyncAccountManagement(
+            activeSession = { SyncAccountManagement.Session(client, stale, epoch = 0) },
+            refresh = {
+                refreshes++
+                stale.copy(accessToken = "fresh")
+            },
+            onRevokeFailed = { _, _ -> error("web-access failures belong to the caller") },
+        )
+        val typed = "web-pw-123".toCharArray()
+        assertEquals(WebAccessChange.Failed(SyncFailureReason.Unauthorized), sut.setWebPassword(typed))
+        assertEquals(2, client.calls)
+        assertEquals(1, refreshes)
+        assertTrue(typed.all { it == ' ' })
     }
 
     @Test
