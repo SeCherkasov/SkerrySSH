@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "app.skerry"
-version = "0.6.1"
+version = "0.6.2"
 
 kotlin {
     jvmToolchain(21)
