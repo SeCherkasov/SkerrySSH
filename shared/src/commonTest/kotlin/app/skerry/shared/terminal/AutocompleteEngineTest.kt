@@ -131,6 +131,24 @@ class CommandHistoryTest {
 }
 
 class AutocompleteEngineTest {
+    @Test
+    fun `cycling and acceptance skip multiline candidates in every position`() {
+        val history = CommandHistory().apply {
+            preload(listOf("git status\npwd", "git stash", "git show\ngit log", "git shortlog"))
+        }
+        val engine = AutocompleteEngine(history, builtins = listOf("git switch"))
+        engine.onUserInput("git".encodeToByteArray())
+        assertEquals("git stash", engine.suggestion())
+        engine.cycleSuggestion()
+        assertEquals("git shortlog", engine.suggestion())
+        engine.cycleSuggestion()
+        assertEquals("git switch", engine.suggestion())
+        engine.cycleSuggestion()
+        assertEquals("git stash", engine.suggestion())
+        engine.cycleSuggestion()
+        assertEquals(" shortlog", engine.acceptSuggestion()?.decodeToString())
+        assertEquals("git shortlog", engine.currentLine)
+    }
 
     @Test
     fun `session tokens are cached until history changes`() {

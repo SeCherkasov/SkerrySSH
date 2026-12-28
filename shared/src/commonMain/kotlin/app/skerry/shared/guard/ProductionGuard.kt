@@ -160,7 +160,7 @@ object ProductionGuard {
      * rule's reason, because no rule ever saw the text — which is exactly what the user is asked
      * about.
      */
-    fun overflow(text: String, policy: ProductionGuardPolicy): GuardedCommand? {
+    fun overflow(text: String, policy: ProductionGuardPolicy, wholeDraft: Boolean = false): GuardedCommand? {
         if (!policy.production) return null
         var index = 0
         for (line in text.lineSequence()) {
@@ -181,6 +181,12 @@ object ProductionGuard {
                     fullLength = trimmed.length,
                 )
             }
+        }
+        // Prefer a specific unread row for the dialog before falling back to the draft.
+        // A continued command can span several short rows beyond the single-command window.
+        val exceedsWindow = wholeDraft && text.length > MAX_GUARDED_COMMAND_LENGTH
+        if (exceedsWindow && ('\n' in text || '\r' in text)) {
+            return GuardedCommand(text.take(MAX_GUARDED_COMMAND_LENGTH), BEYOND_INSPECTION, fullLength = text.length)
         }
         return null
     }

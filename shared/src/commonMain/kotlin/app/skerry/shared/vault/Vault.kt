@@ -10,6 +10,15 @@ sealed interface UnlockResult {
     data object Corrupted : UnlockResult
 }
 
+/** Metadata only. A live record still has to authenticate when its payload is opened. */
+enum class VaultRecordStatus { ABSENT, LIVE, UNAVAILABLE }
+
+internal fun VaultRecord?.statusFor(type: RecordType): VaultRecordStatus = when {
+    this == null -> VaultRecordStatus.ABSENT
+    deleted || this.type != type -> VaultRecordStatus.UNAVAILABLE
+    else -> VaultRecordStatus.LIVE
+}
+
 /**
  * Plaintext authentication material for self-hosted sync: the masterKey derivation salt and the
  * dataKey wrapper. Not secrets individually (the salt is public, the wrapper is ciphertext), but
@@ -63,6 +72,9 @@ interface Vault {
      * Used to discard a background projection prepared before a local edit or a lock.
      */
     val revision: Long get() = 0L
+
+    /** Vault incarnation for terminal history. Stable across unlock and password rewrapping. */
+    val historyGeneration: String? get() = null
 
     /**
      * Creates a new vault from scratch (salt + random dataKey + wrapper under the master
@@ -167,8 +179,17 @@ interface Vault {
      */
     val localChanges: Flow<Unit> get() = emptyFlow()
 
-    /** Metadata for all records, including tombstones (`deleted=true`); the caller filters. */
+    /** Metadata for recognized records, including tombstones (`deleted=true`); the caller filters. */
     fun records(): List<VaultRecord>
+
+    /**
+     * An id held by multiple records, an unrecognized record, a tombstone or a different type is unavailable.
+     * Use under [transaction] with [openPayload] when only a missing id permits creation.
+     */
+    fun recordStatus(id: String, type: RecordType): VaultRecordStatus {
+        val matches = records().filter { it.id == id }
+        return if (matches.size > 1) VaultRecordStatus.UNAVAILABLE else matches.firstOrNull().statusFor(type)
+    }
 
     /**
      * The masterKey derivation salt and dataKey wrapper for sync authentication. `null` if the

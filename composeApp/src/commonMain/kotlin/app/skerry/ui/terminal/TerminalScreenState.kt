@@ -24,6 +24,7 @@ import app.skerry.shared.terminal.TermCell
 import app.skerry.shared.terminal.TermColor
 import app.skerry.shared.terminal.TerminalColors
 import app.skerry.shared.terminal.TerminalEmulator
+import app.skerry.shared.terminal.TerminalHistoryEdit
 import app.skerry.shared.terminal.TerminalPos
 import app.skerry.shared.terminal.TerminalSelection
 import app.skerry.shared.terminal.TerminalSession
@@ -36,6 +37,7 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.flow.Flow
@@ -88,7 +90,10 @@ class TerminalScreenState(
     private val answersQueries: Boolean = true,
     // Live connections opt in; standalone/headless consumers retain their full snapshot cadence.
     private val backgroundWhenUnobserved: Boolean = false,
+    historyScope: CoroutineScope = scope,
+    onHistoryEdit: ((List<TerminalHistoryEdit>) -> Deferred<Boolean>)? = null,
 ) {
+    private val historyEdits = TerminalHistoryEdits(historyScope, onHistoryEdit, ::removeHistoryCommand)
     /** Register a composed terminal surface; paired with [detachRenderer] on disposal. */
     internal fun attachRenderer() { commands.trySend(TerminalCommand.Renderers(1)) }
 
@@ -436,7 +441,7 @@ class TerminalScreenState(
      */
     val reverseSearch: TerminalReverseSearch = TerminalReverseSearch(
         canOpen = { !altScreen },
-        matches = { q -> autocomplete.commandHistory.search(q) },
+        matches = { q -> historyEdits.removalVersion.let { autocomplete.commandHistory.search(q) } },
         onOpen = { search.close() },
         onAccept = { applyHistoryCommand(it) },
         onForget = { forgetHistoryCommand(it) },
@@ -798,7 +803,7 @@ class TerminalScreenState(
         // and the engine is about to clear it.
         val blind = autocomplete.linePartial
         val typed = autocomplete.currentLine
-        val committed = autocomplete.onUserInput(text.encodeToByteArray())
+        val committed = historyEdits.trackInput(autocomplete, text)
             // The engine records nothing for a line it only holds a prefix of, and the prefix is not
             // a command anyone ran. What the shell finished is on the screen, and this is the layer
             // that can read it — without this a session where paths are tab-completed, which is most
@@ -815,7 +820,7 @@ class TerminalScreenState(
         // Mirrored from here, not from typeInput: input held by the production guard must reach the
         // other panes only once it is confirmed (this runs again on confirm), never on the hold.
         if (mirror) inputMirror?.invoke(text, MirroredInput.Typed)
-        // Command was committed with Enter (and was echoed): persist the history snapshot for this host.
+        // Persist only the command entered here. Host-rendered completions stay in this session.
         if (committed != null) {
             val commands = autocomplete.commandHistory.commands
             onHistoryChanged?.invoke(autocomplete.commandHistory.persistedCommands)
@@ -1043,24 +1048,32 @@ class TerminalScreenState(
 
     /**
      * Remove [command] from the autocomplete history (manual cleanup of typos/unwanted commands)
-     * and persist the update. Adjusts the reverse-search index to stay in bounds.
+     * only after its persistent deletion succeeds. A failed deletion returns false and leaves
+     * the match visible so it can be retried.
      */
-    fun forgetHistoryCommand(command: String) {
-        if (!autocomplete.forget(command)) return
-        reverseSearch.clampIndex()
+    fun forgetHistoryCommand(command: String): Deferred<Boolean> =
+        historyEdits.forget(autocomplete.commandHistory, command.trim())
+
+    private fun removeHistoryCommand(command: String): Boolean {
+        val selected = reverseSearch.selection
+        if (!autocomplete.forget(command)) return false
+        reverseSearch.clampIndex(selected)
         onHistoryChanged?.invoke(autocomplete.commandHistory.persistedCommands)
         refreshSuggestion()
+        return true
     }
 
     /**
      * Insert a command picked from history: clears the current shell line (Ctrl-U) and types it in
-     * so the user can edit/run it. Goes through [typeInput] so the engine sees the line and the
-     * echoSuppressed gate still applies.
+     * so the user can edit/run it. Multiline entries require bracketed paste to stay editable.
      */
     fun applyHistoryCommand(command: String) {
+        val multiline = command.any { it in RUN_LINE_CONTROLS }
+        val bracketed = bracketedPaste
+        if (multiline && !bracketed) return
         sendBytes(byteArrayOf(0x15)) // Ctrl-U: kill current input line (readline kill-line)
         autocomplete.reset()
-        typeInput(command)
+        if (multiline) deliverPaste(command, mirror = false, bracketed = bracketed) else typeInput(command)
     }
 
     /**
@@ -1250,25 +1263,29 @@ class TerminalScreenState(
         // secret with a trailing newline, and holding it would print it in the dialog.
         // A middle-click paste arrives through a raw pointer handler the modal scrim never sees, so
         // this is the only place that can stop one while a confirmation is open.
-        if (!awaitingSecret && guard.holdPaste(text)) return
-        deliverPaste(text, mirror)
+        val secretAtStart = awaitingSecret
+        val bracketed = bracketedPaste
+        if (!secretAtStart && guard.holdPaste(if (bracketed) text else bracketedPasteWrap(text, false))) return
+        deliverPaste(text, mirror, secretAtStart, bracketed)
     }
 
-    private fun deliverPaste(text: String, mirror: Boolean = true) {
+    private fun deliverPaste(
+        text: String,
+        mirror: Boolean = true,
+        secretAtStart: Boolean = false,
+        bracketed: Boolean = bracketedPaste,
+    ) {
         inputVersion++
-        if (!outbound.sendInput(bracketedPasteWrap(text, bracketedPaste))) return
-        // A paste is tracked like typing: without this the Enter after a no-newline paste has
-        // nothing to classify (the tracked line is empty and the host's echo may not have arrived
-        // yet), and the guard would miss a pasted command. The engine also records the lines a
-        // multi-line paste commits, same as if they had been typed. Not on the alternate screen:
-        // there the paste lands in a file, and its lines are not commands that ran.
-        if (!awaitingSecret && !altScreen) {
-            autocomplete.onUserInput(text.encodeToByteArray())
-            refreshSuggestion(lineChanged = true) // the paste moved the line; the screen has not seen it yet
+        val secret = secretAtStart || awaitingSecret
+        val sent = bracketedPasteWrap(text, bracketed)
+        if (!outbound.sendInput(sent)) return
+        if (secret || !altScreen) {
+            historyEdits.trackPaste(autocomplete, sent, bracketed, secret)
+            refreshSuggestion(lineChanged = !secret)
         }
         // Mirrored as a paste, not as typing: each pane wraps it for its own bracketed-paste mode,
         // which the target may have set differently from this one.
-        if (mirror) inputMirror?.invoke(text, MirroredInput.Pasted)
+        if (mirror && !secret) inputMirror?.invoke(text, MirroredInput.Pasted)
     }
 
     /**
@@ -1384,6 +1401,70 @@ class TerminalScreenState(
         scope.launch {
             outbound.drainTo(onUserInputWrite = inputPublication::onUserInputWrite) { session.send(it) }
         }.invokeOnCompletion { outbound.stop() }
+    }
+}
+
+private class TerminalHistoryEdits(
+    private val scope: CoroutineScope,
+    private val persist: ((List<TerminalHistoryEdit>) -> Deferred<Boolean>)?,
+    private val removeLocal: (String) -> Boolean,
+) {
+    var removalVersion by mutableStateOf(0L)
+        private set
+    private val pendingForgets = mutableMapOf<String, CompletableDeferred<Boolean>>()
+
+    fun trackPaste(engine: AutocompleteEngine, sent: String, bracketed: Boolean, secret: Boolean) {
+        when {
+            secret -> engine.reset()
+            bracketed -> trackBracketedDraft(engine, sent)
+            else -> trackInput(engine, sent)
+        }
+    }
+
+    private fun trackBracketedDraft(engine: AutocompleteEngine, sent: String) {
+        // The wrapped block is editable, including embedded newlines. A later Enter commits it.
+        // Literal tabs belong to the guard's candidate; the engine excludes them from history.
+        val draft = sent.removePrefix("\u001b[200~").removeSuffix("\u001b[201~")
+        engine.appendBracketedDraft(draft)
+    }
+
+    fun trackInput(engine: AutocompleteEngine, text: String): String? {
+        val submit = persist ?: return engine.onUserInput(text.encodeToByteArray())
+        val edits = mutableListOf<TerminalHistoryEdit>()
+        val committed = engine.onUserInput(text.encodeToByteArray()) { command ->
+            pendingForgets.remove(command)
+            edits += TerminalHistoryEdit.Record(command)
+        }
+        if (edits.isNotEmpty()) submit(edits)
+        return committed
+    }
+
+    fun forget(history: CommandHistory, command: String): Deferred<Boolean> {
+        val submit = persist
+        if (submit == null || command !in history.persistedCommands) {
+            return CompletableDeferred(remove(command))
+        }
+        pendingForgets[command]?.takeUnless { it.isCompleted }?.let { return it }
+        val result = CompletableDeferred<Boolean>()
+        pendingForgets[command] = result
+        val write = submit(listOf(TerminalHistoryEdit.Forget(command)))
+        scope.launch {
+            try {
+                val saved = write.await()
+                // A command retyped while the deletion was pending belongs to the newer edit.
+                if (saved && pendingForgets[command] === result) remove(command)
+                result.complete(saved)
+            } finally {
+                if (pendingForgets[command] === result) pendingForgets.remove(command)
+            }
+        }.invokeOnCompletion { result.complete(false) }
+        return result
+    }
+
+    private fun remove(command: String): Boolean {
+        if (!removeLocal(command)) return false
+        removalVersion++
+        return true
     }
 }
 

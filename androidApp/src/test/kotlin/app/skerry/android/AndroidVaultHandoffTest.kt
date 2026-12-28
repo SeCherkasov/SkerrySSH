@@ -9,6 +9,9 @@ import app.skerry.shared.ssh.SshAuth
 import app.skerry.shared.ssh.SshConnection
 import app.skerry.shared.ssh.SshTarget
 import app.skerry.shared.ssh.SshTransport
+import app.skerry.shared.terminal.VaultTerminalHistoryStore
+import app.skerry.shared.terminal.TerminalHistoryEdit.Record
+import app.skerry.shared.terminal.terminalHistoryKey
 import app.skerry.shared.vault.DataKey
 import app.skerry.shared.vault.RecordType
 import app.skerry.shared.vault.UnlockResult
@@ -41,7 +44,7 @@ import kotlin.test.assertTrue
 class AndroidVaultHandoffTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun processOwnedShellCanOpenAfterRetirementAndBeforePublication() = runTest {
+    fun historyResumesAfterHandoffWithoutReplayingQueuedCommands() = runTest {
         val disk = SnapshotFile()
         val handoff = AndroidVaultHandoff()
         val old = handoff.replace { SnapshotVault(disk) }
@@ -52,25 +55,68 @@ class AndroidVaultHandoffTest {
         }
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val previousDeps = KeepAliveRuntime.deps
+        try {
+            KeepAliveRuntime.deps = KeepAliveRuntime.GraphDeps(transport, null, null, old, null)
+            val writer = checkNotNull(KeepAliveRuntime.liveHistory.openSession("host", "host"))
+            writer.prepare(Record("persisted"))?.invoke()
+            val queued = checkNotNull(writer.prepare(Record("stale")))
+            val fresh = handoff.replace { SnapshotVault(disk) }
+            fresh.unlock(charArrayOf())
+            KeepAliveRuntime.deps = KeepAliveRuntime.GraphDeps(transport, null, null, fresh, null)
+            assertFalse(queued())
+            writer.prepare(Record("after handoff"))?.invoke()
+            assertEquals(listOf("after handoff", "persisted"), VaultTerminalHistoryStore(fresh).load("host"))
+        } finally {
+            KeepAliveRuntime.deps = previousDeps
+            Dispatchers.resetMain()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun processOwnedShellOpenedDuringHandoffPreservesSavedHistory() = runTest {
+        val disk = SnapshotFile()
+        val handoff = AndroidVaultHandoff()
+        val old = handoff.replace { SnapshotVault(disk) }
+        old.unlock(charArrayOf())
+        val target = SshTarget("host", username = "user")
+        val key = terminalHistoryKey(target.connectionType.name, target.username, target.host, target.port)
+        val saved = listOf("echo earlier", "pwd")
+        VaultTerminalHistoryStore(old).save(key, saved)
+        val connection = PendingShellConnection()
+        val transport = object : SshTransport {
+            override suspend fun connect(target: SshTarget, auth: SshAuth): SshConnection = connection
+        }
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val previousDeps = KeepAliveRuntime.deps
         val oldDeps = KeepAliveRuntime.GraphDeps(transport, null, null, old, null)
         try {
             KeepAliveRuntime.deps = oldDeps
             val sessions = KeepAliveRuntime.sessionsController()
-            val id = sessions.open(null, "host", "host", SshTarget("host", username = "user"), SshAuth.Password("test"))
+            val connected = CompletableDeferred<app.skerry.ui.terminal.TerminalScreenState>()
+            val id = sessions.open(null, "host", "host", target, SshAuth.Password("test")) { connected.complete(it) }
             try {
                 runCurrent()
                 assertTrue(connection.opening.isCompleted)
                 val pane = checkNotNull(sessions.activeSession)
                 assertIs<ConnectionUiState.Connecting>(pane.controller.uiState)
-                handoff.replace { SnapshotVault(disk) }
+                val fresh = handoff.replace { SnapshotVault(disk) }
                 assertFailsWith<CancellationException> { old.transaction { Unit } }
                 assertSame(oldDeps, KeepAliveRuntime.deps)
 
                 connection.allowShell.complete(Unit)
-                runCurrent()
+                val terminal = connected.await()
 
                 assertIs<ConnectionUiState.Connected>(pane.controller.uiState)
                 assertTrue(connection.isConnected)
+
+                KeepAliveRuntime.deps = KeepAliveRuntime.GraphDeps(transport, null, null, fresh, null)
+                fresh.unlock(charArrayOf())
+                terminal.typeInput("echo new", guarded = false)
+                terminal.typeInput("\r", guarded = false)
+                runCurrent()
+                assertEquals(setOf("echo new"), terminal.executedCommands)
+                assertEquals(saved, VaultTerminalHistoryStore(fresh).load(key))
             } finally {
                 sessions.close(id)
                 runCurrent()
@@ -135,7 +181,8 @@ class AndroidVaultHandoffTest {
     }
 
     private class SnapshotFile {
-        var ids = emptySet<String>()
+        var records = emptyMap<String, VaultRecord>()
+        val ids: Set<String> get() = records.keys
     }
 
     private class PendingShellConnection : SshConnection {
@@ -170,7 +217,7 @@ class AndroidVaultHandoffTest {
     /** Models FileVault's lock, per-instance unlocked cache and whole-file replacement. */
     private class SnapshotVault(private val disk: SnapshotFile) : Vault {
         private val monitor = Any()
-        private var cached: Set<String>? = null
+        private var cached: Map<String, VaultRecord>? = null
         var beforeTransaction: () -> Unit = {}
         var beforeWrite: () -> Unit = {}
 
@@ -180,9 +227,10 @@ class AndroidVaultHandoffTest {
         }
 
         override val isUnlocked: Boolean get() = synchronized(monitor) { cached != null }
+        override val historyGeneration: String get() = "same-file"
         override fun exists() = true
         override fun unlock(password: CharArray) = synchronized(monitor) {
-            cached = disk.ids
+            cached = disk.records
             UnlockResult.Success
         }
         override fun lock() = synchronized(monitor) { cached = null }
@@ -190,9 +238,11 @@ class AndroidVaultHandoffTest {
             putAll(listOf(VaultWrite(id, type, payload)))
         }
         override fun putAll(writes: List<VaultWrite>) = synchronized(monitor) {
-            val next = checkNotNull(cached) + writes.map { it.id }
+            val next = checkNotNull(cached) + writes.associate { write ->
+                write.id to VaultRecord(write.id, write.type, 1, "", "", write.deleted, write.payload.copyOf())
+            }
             beforeWrite()
-            disk.ids = next
+            disk.records = next
             cached = next
         }
         override fun create(password: CharArray) = error("unused")
@@ -200,10 +250,11 @@ class AndroidVaultHandoffTest {
         override fun exportDataKey() = error("unused")
         override fun adoptDataKey(newDataKey: DataKey, password: CharArray) = error("unused")
         override fun reset() = error("retired owner must not reset the file")
-        override fun records() = error("unused")
-        override fun syncMeta() = error("unused")
+        override fun privateRecordId(type: RecordType, identity: String) = identity
+        override fun records() = synchronized(monitor) { checkNotNull(cached).values.toList() }
+        override fun syncMeta() = null
         override fun mergeRemote(remote: List<VaultRecord>) = error("unused")
-        override fun openPayload(id: String) = error("unused")
+        override fun openPayload(id: String) = synchronized(monitor) { checkNotNull(cached)[id]?.blob?.copyOf() }
         override fun remove(id: String) = error("unused")
         override fun changePassword(oldPassword: CharArray, newPassword: CharArray) = error("unused")
         override fun verifyPassword(password: CharArray) = error("unused")

@@ -103,8 +103,9 @@ class TerminalReverseSearch(
      * derived on read, because [results] is recomputed per read and an out-of-range index would
      * otherwise wrap to an unrelated entry between the removal and the next keypress.
      */
-    fun clampIndex() {
-        val n = results.size
-        index = if (n == 0) 0 else index.coerceAtMost(n - 1)
+    fun clampIndex(previousSelection: String? = null) {
+        val matches = results
+        val retained = previousSelection?.let(matches::indexOf) ?: -1
+        index = if (retained >= 0) retained else index.coerceAtMost(matches.lastIndex.coerceAtLeast(0))
     }
 }

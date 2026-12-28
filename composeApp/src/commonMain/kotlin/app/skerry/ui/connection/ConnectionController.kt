@@ -33,6 +33,7 @@ import app.skerry.ui.forward.PortForwardController
 import app.skerry.ui.metrics.HostMetricsController
 import app.skerry.ui.terminal.TerminalScreenState
 import app.skerry.ui.terminal.TerminalSessionPrefs
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -148,9 +149,9 @@ class ConnectionController(
     private val keepAlive: SessionKeepAliveBridge? = null,
     // Per-host terminal command history persistence (for autocomplete). null means no persistence
     // (the session only learns from itself). The key is derived from the target
-    // ([terminalHistoryKey]); saving happens on IO so file I/O never blocks the UI thread per
-    // command.
+    // ([terminalHistoryKey]); snapshots are saved on a worker dispatcher.
     private val history: TerminalHistoryStore? = null,
+    historyDispatcher: CoroutineDispatcher = Dispatchers.Default,
     // Terminal settings (scrollback depth + cursor style), read at the moment of EACH connect — so
     // a settings change affects new sessions while already-open ones keep their emulator. The
     // default (mock/tests) gives standard values.
@@ -276,7 +277,7 @@ class ConnectionController(
     private var pendingOnConnected: ((TerminalScreenState) -> Unit)? = null
     private var reconnectJob: Job? = null
     private var lifetime: ConnectionLifetime? = null
-    private val setup = ConnectionSessionSetup(scope, history, terminalPrefs)
+    private val setup = ConnectionSessionSetup(scope, history, terminalPrefs, historyDispatcher)
     private val sftpMutex = Mutex()
     private val connection: SshConnection? get() = lifetime?.connection
     private val attached: TerminalSession? get() = lifetime?.attached
@@ -373,6 +374,7 @@ class ConnectionController(
             resources.sessionScope = sScope
             val key = terminalHistoryKey(target.connectionType.name, target.username, target.host, target.port)
             val terminal = setup.newTerminal(target, auth, channel, sScope, key)
+            coroutineContext.ensureActive()
             var onConnected: ((TerminalScreenState) -> Unit)? = null
             synchronized(lock) {
                 if (generation == sessionGeneration) {
@@ -448,6 +450,9 @@ class ConnectionController(
                 pollIntervalMillis = MOSH_RTT_POLL_MILLIS,
             ).also { it.start() }
         }
+        // Vault lock lets the first handshake finish, but may have cleared lastAuth while history
+        // loaded. Revoke the terminal's copy under the same lock before the pane can expose it.
+        if (lastAuth == null) terminal.applySudoOfferEnabled(false)
         uiState = ConnectionUiState.Connected(terminal)
         // Tell the platform keep-alive bridge that a session is now open (Android runs a
         // foreground service while sessions exist; no-op on desktop). Done after Connected so

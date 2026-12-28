@@ -61,6 +61,7 @@ class AutocompleteEngine(
 
     /** The line is the client's own again: neither a guess nor the beginning of a longer one. */
     private fun clearSuspicion() {
+        excludeDraft = false
         lineSuspect = false
         linePartial = false
     }
@@ -78,10 +79,23 @@ class AutocompleteEngine(
      */
     fun lineRanElsewhere(tail: String?) {
         line = tail.orEmpty()
+        excludeDraft = false
         lineSuspect = tail == null
         linePartial = false
         // As on any other line change: the alternative being cycled belonged to the line that left.
         cycleIndex = 0
+    }
+
+    // A literal paste can be quoted exactly even when it must never be replayed.
+    @Volatile
+    private var excludeDraft = false
+
+    /** Keep pasted text for confirmation even if the cursor position is uncertain. */
+    fun appendBracketedDraft(draft: String) {
+        cycleIndex = 0
+        linePartial = false
+        if (draft.any { it == '\t' || (it != '\n' && !isSafeTerminalInputChar(it)) }) excludeDraft = true
+        line += draft
     }
 
     /** Command history (for reverse-search from the UI). */
@@ -100,9 +114,9 @@ class AutocompleteEngine(
     /**
      * Processes [data] bytes the user sent to the PTY. Returns the command if the input contained
      * Enter (also recorded to history), else `null`. Multiple lines in one block are processed in
-     * order — the LAST committed one is returned.
+     * order. [onCommand] receives each committed line and the last one is returned.
      */
-    fun onUserInput(data: ByteArray): String? {
+    fun onUserInput(data: ByteArray, onCommand: ((String) -> Unit)? = null): String? {
         cycleIndex = 0 // line changed — cycling restarts from the best candidate
         var committed: String? = null
         // Built in a buffer that never leaves this function: a paste arrives as one block, and
@@ -113,21 +127,17 @@ class AutocompleteEngine(
         var i = 0
         while (i < data.size) {
             val b = data[i].toInt() and 0xFF
-            when {
-                b == CR || b == LF -> {
-                    val cmd = buffer.toString().trim()
-                    if (cmd.isNotEmpty() && !lineSuspect) {
-                        history.record(cmd)
-                        committed = cmd
-                    }
+            when (b) {
+                CR, LF -> {
+                    committed = recordLine(buffer, onCommand) ?: committed
                     buffer.setLength(0)
                     line = ""
                     clearSuspicion()
                 }
-                b == BS || b == DEL -> if (buffer.isNotEmpty()) buffer.setLength(buffer.length - 1)
-                b == CTRL_U || b == CTRL_C -> { buffer.setLength(0); line = ""; clearSuspicion() }
+                BS, DEL -> if (buffer.isNotEmpty()) buffer.setLength(buffer.length - 1)
+                CTRL_U, CTRL_C -> { buffer.setLength(0); line = ""; clearSuspicion() }
                 // arrows/navigation — reset
-                b == ESC -> {
+                ESC -> {
                     buffer.setLength(0)
                     line = ""
                     clearSuspicion()
@@ -139,12 +149,12 @@ class AutocompleteEngine(
                 // and nothing local can say how much of one, so it stops being trusted: offering a
                 // ghost for it would complete text the shell does not have, and the production guard
                 // would quote the prefix as the whole command.
-                b == TAB -> { lineSuspect = true; linePartial = true }
+                TAB -> { lineSuspect = true; linePartial = true }
                 // A control byte that edits the line on the shell side (Ctrl-W kills a word, Ctrl-K
                 // the rest of it) leaves the two lines disagreeing — mark the line, nothing is offered
                 // for it. Cursor moves and screen redraws (Ctrl-A/E, Ctrl-L) keep the line as it is.
-                b in LINE_EDITING_CONTROLS -> { lineSuspect = true; linePartial = false }
-                b < 0x20 -> { /* other control bytes — ignored, line untouched */ }
+                in LINE_EDITING_CONTROLS -> { lineSuspect = true; linePartial = false }
+                in 0 until 0x20 -> { /* other control bytes — ignored, line untouched */ }
                 else -> {
                     // Printable character: decoded as UTF-8 (multi-byte sequences taken whole).
                     val (ch, next) = decodeUtf8(data, i)
@@ -162,13 +172,22 @@ class AutocompleteEngine(
         return committed
     }
 
+    private fun recordLine(buffer: StringBuilder, onCommand: ((String) -> Unit)?): String? {
+        val command = buffer.toString().trim()
+        if (excludeDraft || lineSuspect) return null
+        if (command.isEmpty() || '\t' in buffer) return null
+        history.record(command)
+        onCommand?.invoke(command)
+        return command
+    }
+
     /**
      * Ordered list of full completion candidates for the current line (for cycling). Priority:
      * history, then common commands, then (once an argument has started) known subcommands and
      * path/tokens seen in this session's history. Duplicates collapsed, first-seen order kept.
      * Empty if there's nothing to suggest (empty line / ends with a space).
      */
-    fun candidates(): List<String> = candidatesFor(currentLine)
+    fun candidates(): List<String> = if (excludeDraft) emptyList() else candidatesFor(currentLine)
 
     private fun candidatesFor(prefix: String): List<String> {
         if (prefix.isBlank() || prefix.endsWith(' ')) return emptyList()
@@ -179,7 +198,7 @@ class AutocompleteEngine(
             subcommandCandidates(prefix).forEach { out.add(it) }
             tokenCandidates(prefix).forEach { out.add(it) }
         }
-        return out.filter { it.length > prefix.length && it.startsWith(prefix) }.toList()
+        return out.filter { it.length > prefix.length && it.startsWith(prefix) && it.all(::isSafeTerminalInputChar) }
     }
 
     /**
@@ -187,7 +206,7 @@ class AutocompleteEngine(
      * `null` for a line a control byte may have edited ([lineSuspect]): completing it would rewrite a
      * line the user is no longer on.
      */
-    fun suggestion(): String? = if (lineSuspect) null else suggestionFor(currentLine)
+    fun suggestion(): String? = if (lineSuspect || excludeDraft) null else suggestionFor(currentLine)
 
     private fun suggestionFor(prefix: String): String? {
         val c = candidatesFor(prefix)
@@ -206,7 +225,7 @@ class AutocompleteEngine(
     fun suggestionTail(): String? = tailOf(line)
 
     private fun tailOf(prefix: String): String? {
-        if (lineSuspect) return null
+        if (lineSuspect || excludeDraft) return null
         return suggestionFor(prefix)?.substring(prefix.length)
     }
 

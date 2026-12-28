@@ -10,8 +10,10 @@ import app.skerry.shared.ssh.SshConnection
 import app.skerry.shared.ssh.SshTarget
 import app.skerry.shared.ssh.SshTransport
 import app.skerry.shared.terminal.TerminalHistoryRecord
+import app.skerry.shared.terminal.TerminalHistorySession
 import app.skerry.shared.terminal.TerminalHistoryStore
 import app.skerry.shared.terminal.VaultTerminalHistoryStore
+import app.skerry.shared.terminal.VaultHistorySession
 import app.skerry.shared.vault.Vault
 import app.skerry.shared.vnc.VncRemoteDesktop
 import app.skerry.shared.vnc.VncTransport
@@ -118,20 +120,38 @@ internal object KeepAliveRuntime {
     // vault file from a stale record cache (silent data loss). The vault-backed store is a thin
     // stateless wrapper, cheap to derive per call. History is optional while the Activity is being
     // replaced, including the interval between retiring the old vault and publishing the new one.
-    private val liveHistory = object : TerminalHistoryStore {
-        override fun load(key: String): List<String> = withHistory(emptyList()) { it.load(key) }
+    internal val liveHistory: TerminalHistoryStore = object : TerminalHistoryStore {
+        override fun load(key: String): List<String> = withHistory(emptyList()) { VaultTerminalHistoryStore(it).load(key) }
+
+        override fun openSession(key: String, label: String): TerminalHistorySession? {
+            val session = withHistory<VaultHistorySession?>(null) {
+                VaultTerminalHistoryStore(it).openVaultSession(key, label)
+            } ?: return null
+            return TerminalHistorySession(session.commands) { edits ->
+                // Bind on input, before the edit queues. A later owner can only receive later edits.
+                val owner = deps?.vault
+                if (owner == null) null else {
+                    val write: () -> Boolean = {
+                        deps?.vault === owner && withHistory(false, owner) {
+                            session.apply(VaultTerminalHistoryStore(it), edits)
+                        }
+                    }
+                    write
+                }
+            }
+        }
 
         override fun save(key: String, commands: List<String>, label: String?) =
-            withHistory(Unit) { it.save(key, commands, label) }
+            withHistory(Unit) { VaultTerminalHistoryStore(it).save(key, commands, label) }
 
-        override fun all(): List<TerminalHistoryRecord> = withHistory(emptyList()) { it.all() }
+        override fun all(): List<TerminalHistoryRecord> = withHistory(emptyList()) { VaultTerminalHistoryStore(it).all() }
     }
 
-    private fun <T> withHistory(unavailable: T, use: (TerminalHistoryStore) -> T): T {
-        val vault = deps?.vault ?: return unavailable
+    private fun <T> withHistory(unavailable: T, vault: Vault? = deps?.vault, use: (Vault) -> T): T {
+        if (vault == null) return unavailable
         // Check the owner and run the operation under the same lock as retirement.
         return AndroidVaultHandoff.withCurrentOwner(vault, unavailable) {
-            use(VaultTerminalHistoryStore(vault))
+            if (vault.isUnlocked) use(vault) else unavailable
         }
     }
 
