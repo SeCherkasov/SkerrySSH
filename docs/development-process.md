@@ -36,7 +36,7 @@ python3 tools/harness/gate.py install-hooks
    and affected JVM suites. It does not satisfy the final build/review gate.
 5. Run `gate.py run`: add affected module builds (including Android for shared/client changes)
    and detekt. The runner executes serially, with two Gradle workers and no persistent daemons.
-6. Run the selected read-only reviewers using the profiles and launch snapshots from the harness.
+6. Run the selected read-only reviewers using the project prompts and launch snapshots from the harness.
    Resolve each finding with evidence. Recheck only the stages whose inputs changed.
 7. `gate.py verify` must report complete final evidence before a requested commit, push or PR.
    Commit/push/PR creation still requires the user's authorization. No extra permission prompt is
@@ -71,25 +71,21 @@ as verification. Corrupt/unsupported v2 state is an explicit error, not an empty
 CI runs the same planner with `--build-only` (the full tree on main, the change on PRs); its successful exit means the planned build stages
 passed. It does not claim local RED/review evidence. Fetch full Git history so the diff base exists.
 
-## Reviews and agent profiles
+## Reviews and skill guidance
 
-`tools/harness/agents.toml` is the dispatch source of truth. Narrow exploration uses a lighter model
-with low reasoning; bounded implementation and project/Kotlin review use a workhorse with medium
-reasoning; security review uses high reasoning. No profile defaults to maximum reasoning.
-`gate.py agent-plan` prints model IDs, effort, purpose and the memory-aware concurrency limit.
-An unsupported model must be reported and explicitly remapped; never silently inherit the parent.
-
-Always supply minimal task context (`fork_turns="none"`), relevant contracts, owned files and the
-review token. Independent light agents may run within the reported limit; builds and reviews run
-in separate phases. Read-only reviewers must not run Gradle or mutate Git/source state.
+The execution environment selects the provider, model, reasoning effort and launch settings.
+Give each reviewer the project prompt, review request and relevant task context. Builds and
+reviews run in separate phases. Reviewers are read-only and must not run Gradle or mutate Git
+or source state.
 
 Every code change gets `skerry-reviewer` (project rules, coverage and correctness); Kotlin changes
 add `skerry-kotlin-reviewer`; protocol/vault/server/trust changes add `skerry-security-reviewer`.
 Additional specialist reviews are a judgment call, not a plugin-installation-dependent requirement.
-Prompts ship in `.agents/reviewers`; local Codex configs are generated from them with `sync-agents`.
+Prompts ship in `.agents/reviewers`. Use `gate.py reviewers` to list required reviewers, prompt
+paths and changed files since the last review.
 
-ECC guidance is selected by `gate.py skill-plan` and included in `plan`, `agent-plan`, `reviewers`
-and `review-start` dispatches. Read each selected skill before relevant work and pass its source
+ECC guidance is selected by `gate.py skill-plan` and included in `plan`, `reviewers` and
+`review-start`. Read each selected skill before relevant work and pass its source
 reference and the capability instruction to subagents. Project contracts outrank generic examples:
 use kotlin.test/JUnit 5 and hand-written fakes, commonMain contracts and this project's Compose
 primitives; do not introduce Kotest/MockK, Android ViewModels, Room or NavController from a skill.
@@ -102,10 +98,9 @@ Repeat focus flags on each planning/review-start command; they are task hints, n
 For a non-trivial feature, consider code-explorer/code-architect before implementation; a build
 failure can use kotlin-build-resolver for narrow read-only diagnosis, with builds kept in the parent.
 
-These specialist prompts are recommendations, not mandatory fan-out. Use their printed model/effort
-and execution-role fallback if the native ECC role is not callable. Read the source prompt first,
-apply the narrow task and parent constraints, verify every finding, then fix or explain rejection.
-Required project reviews and their receipts remain independent of plugin installation.
+Specialist prompts are optional recommendations. Read the source prompt before delegation, pass
+the narrow task and parent constraints, and verify every finding before fixing it or explaining
+why it was rejected. Required project reviews and their receipts are independent of plugin installation.
 
 Source discovery uses `--ecc-root`, then `ECC_PLUGIN_ROOT`, then a single cached ECC version under
 `CODEX_HOME` (default `~/.codex`). Multiple cached versions require explicit selection or the session's
@@ -114,9 +109,11 @@ is enabled or a skill has already been read. `missing`/`unresolved` is explicit;
 gap and follow project contracts. Never fabricate a skill name, install a plugin implicitly or count
 unavailable guidance as applied.
 
-Start a review before launching the agent; the token pins its scope and base. A report without a
-launch token, with a mismatched reviewer, or after scope drift is refused. Findings remain open until
-explicitly fixed/rejected with a concrete explanation. A second report never erases earlier findings.
+Run `gate.py review-start NAME --json` before launching the reviewer. The token pins the scope and
+base. The request also includes the prompt path, delta, role-specific guidance and report template.
+A report without a launch token, with a mismatched reviewer, or after scope drift is refused.
+Findings remain open until explicitly fixed/rejected with a concrete explanation. A second report
+never erases earlier findings.
 Each subsequent pass reads the delta and necessary callers. After two completed rounds, further
 changes remain unreviewed and block delivery; a third round is the user's decision.
 

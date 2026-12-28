@@ -10,6 +10,10 @@ NAMES = ("skerry-reviewer", "skerry-kotlin-reviewer", "skerry-security-reviewer"
 MAX_ROUNDS = 2
 
 
+def prompt(name):
+    return f".agents/reviewers/{name}.md"
+
+
 def scope(name, cwd=None):
     return {"branch": state.current_branch(cwd), "base": state.merge_base(cwd=cwd),
             "files": policy.reviewer_paths(name, cwd)}

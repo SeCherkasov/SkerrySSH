@@ -5,14 +5,19 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
-from harness import agents
+from harness import capabilities
 from support import SandboxCase
 
 
 class TestCapabilities(SandboxCase):
     def selection(self, **kwargs):
-        from harness import capabilities
         return capabilities.plan(self.cwd, **kwargs)
+
+    def gate(self, command, *args):
+        result = subprocess.run([sys.executable, "tools/harness/gate.py", command, *args, "--json"],
+                                cwd=self.cwd, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return json.loads(result.stdout)
 
     def names(self, plan):
         return {item["name"] for item in plan["skills"]}
@@ -65,30 +70,55 @@ class TestCapabilities(SandboxCase):
 
     def test_kotlin_reviewer_receives_only_stack_skills_and_load_instruction(self):
         self.change("composeApp/src/commonMain/kotlin/ui/Form.kt")
-        selected = agents.profile("skerry-kotlin-reviewer", self.cwd, focus=("coroutines", "security"))
-        self.assertIn("ecc:kotlin-coroutines-flows", self.names(selected["capabilities"]))
-        self.assertNotIn("ecc:security-review", self.names(selected["capabilities"]))
-        self.assertIn("Read", selected["capability_instruction"])
-        self.assertEqual(selected["reasoning_effort"], "medium")
+        selected = self.gate("review-start", "skerry-kotlin-reviewer", "--focus", "coroutines",
+                             "--focus", "security")["data"]["capabilities"]
+        self.assertIn("ecc:kotlin-coroutines-flows", self.names(selected))
+        self.assertNotIn("ecc:security-review", self.names(selected))
+        self.assertIn("Read", selected["instruction"])
 
     def test_build_resolver_is_bounded_and_keeps_builds_in_parent(self):
         self.change("build.gradle.kts")
         selected = self.selection(focus=("build",))
         resolver = next(s for s in selected["specialists"] if s["name"] == "ecc:kotlin-build-resolver")
-        self.assertEqual(resolver["profile"], "worker")
+        self.assertEqual(set(resolver), {"name", "source", "path", "status", "constraints"})
+        self.assertEqual(resolver["source"], "agents/kotlin-build-resolver.md")
         self.assertIn("parent", resolver["constraints"])
         self.assertIn("read-only", resolver["constraints"])
 
-    def test_cli_focus_and_source_options_are_propagated_into_review_dispatch(self):
+    def test_review_request_contains_evidence_prompt_and_guidance(self):
         self.change("tools/harness/fixture.py", "# change\n")
-        result = subprocess.run([sys.executable, "tools/harness/gate.py", "review-start",
-                                 "skerry-reviewer", "--focus", "architecture", "--ecc-root",
-                                 str(Path(self.cwd, ".git/ecc")), "--json"],
-                                cwd=self.cwd, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        dispatch = json.loads(result.stdout)["data"]["dispatch"]
-        self.assertIn("architecture", dispatch["capabilities"]["focus"])
-        self.assertTrue(all(i["status"] == "missing" for i in dispatch["capabilities"]["skills"]))
+        request = self.gate("review-start", "skerry-reviewer", "--focus", "architecture",
+                            "--ecc-root", str(Path(self.cwd, ".git/ecc")))["data"]
+        self.assertEqual(set(request), {"token", "reviewer", "snapshot", "at", "extra_reason",
+                                        "prompt", "capabilities", "delta", "report_template"})
+        self.assertEqual(request["prompt"], ".agents/reviewers/skerry-reviewer.md")
+        self.assertTrue(Path(self.cwd, request["prompt"]).is_file())
+        self.assertEqual(request["token"], request["report_template"]["token"])
+        self.assertIn("tools/harness/fixture.py", request["snapshot"]["files"])
+        self.assertIn("tools/harness/fixture.py", request["delta"])
+        selected = request["capabilities"]
+        self.assertIn("architecture", selected["focus"])
+        self.assertTrue(all(i["status"] == "missing" for i in selected["skills"]))
+        self.assertEqual(selected["specialists"], [])
+
+    def test_plan_and_reviewers_expose_portable_guidance_and_review_debt(self):
+        self.change("tools/harness/fixture.py", "# change\n")
+        args = ("--focus", "architecture", "--ecc-root", str(Path(self.cwd, ".git/ecc")))
+        guidance = self.gate("skill-plan", *args)["data"]
+        plan = self.gate("plan", *args)["data"]
+        self.assertEqual(set(plan), {"task", "stages", "capabilities"})
+        self.assertEqual(plan["capabilities"], guidance)
+        result = self.gate("reviewers", *args)
+        reviewers = result["data"]
+        self.assertEqual(set(reviewers), {"reviewers", "delta", "capabilities"})
+        self.assertEqual(reviewers["reviewers"], [
+            {"reviewer": "skerry-reviewer", "prompt": ".agents/reviewers/skerry-reviewer.md"},
+        ])
+        self.assertEqual(reviewers["delta"], {
+            "skerry-reviewer": [".agents/reviewers/skerry-reviewer.md", "tools/harness/fixture.py"],
+        })
+        self.assertEqual(reviewers["capabilities"], guidance)
+        self.assertIn("review:skerry-reviewer", result["next_actions"])
 
     def test_docs_only_change_has_no_automatic_ecc_work(self):
         self.change("docs/notes.md", "prose\n")
@@ -107,8 +137,6 @@ class TestCapabilities(SandboxCase):
         self.assertIn("ecc:security-review", self.names(selected))
 
     def test_multiple_cached_versions_require_explicit_selection(self):
-        from harness import capabilities
-        from unittest.mock import patch
         root = Path(self.cwd, ".git/codex")
         for version in ("1.0", "2.0"):
             (root / "plugins/cache/ecc/ecc" / version / "skills").mkdir(parents=True)

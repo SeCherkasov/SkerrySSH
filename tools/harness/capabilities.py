@@ -20,7 +20,6 @@ ROUTES = {
     "coverage": (("kotlin-testing",), ("pr-test-analyzer",)),
 }
 ROLE_TOPICS = {
-    "explorer": {"architecture"},
     "skerry-kotlin-reviewer": {"kotlin", "coroutines", "ui", "server", "coverage"},
     "skerry-security-reviewer": {"security", "database", "server"},
 }
@@ -82,9 +81,6 @@ def plan(cwd=None, focus=(), ecc_root=None, role=None):
     specialists = []
     for name in specialist_names:
         item = source(name, "agent", root)
-        item["profile"] = ("explorer" if name == "code-explorer" else
-                           "worker" if name == "kotlin-build-resolver" else "skerry-reviewer")
-        item["execution_role"] = "explorer" if name == "code-explorer" else "default"
         item["constraints"] = "Narrow read-only analysis; builds stay in the parent; no Git or source mutations."
         specialists.append(item)
     return {"focus": sorted(topics), "skills": [source(name, "skill", root) for name in skill_names],

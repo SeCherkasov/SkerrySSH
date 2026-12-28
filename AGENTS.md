@@ -36,19 +36,15 @@ Git history and test results outrank these defaults. Commit and push only when t
 
 ## Delegate and review
 
-- Run `gate.py agent-plan` before delegation. Use its explicit model and reasoning effort from
-  `tools/harness/agents.toml`; do not inherit a maximum-effort parent profile.
-- Launch with `fork_turns="none"` and pass the bounded task, relevant contracts and files.
-  Include the dispatch's selected skill names, source paths and `capability_instruction`. Read
-  specialist prompts before use; follow project contracts over generic ECC stack examples.
-  Explorers are read-only. Workers need explicit file ownership and must accommodate others' edits.
-- Obey the reported concurrency limit. Do not run reviewers beside Gradle. Increase reasoning only
-  for a concrete unresolved problem; never retry every agent at maximum effort.
+- The execution environment owns agent selection and launch settings. Pass the bounded task,
+  relevant contracts and files, plus selected skill names, source paths and the guidance
+  `instruction` from the plan. Read specialist prompts before use and follow project contracts over
+  generic ECC examples. Explorers are read-only. Workers need explicit file ownership and must
+  accommodate others' edits. Keep review and Gradle phases separate.
 - `gate.py reviewers` selects the repository reviewers by scope, without depending on an ECC cache.
-  The ECC specialist suggestions in `agent-plan` are optional; use the printed bounded dispatch and
-  `execution_role` fallback when the plugin role is not exposed by the runtime. They never count
-  as a completed review by being present in a plan. Verify and fix their findings or report rejection.
-  `gate.py review-start <name> --json` supplies the launch token, snapshot, delta and dispatch profile.
+  ECC specialist suggestions in `gate.py skill-plan` are optional. Verify and fix their findings or
+  report rejection. For each required review, `gate.py review-start <name> --json` supplies the
+  prompt path, launch token, snapshot, delta, skill guidance and report template.
 - Reviewers are read-only: no builds, branch changes, stash or source edits. Return the structured
   report described in `tools/harness/README.md`; the parent saves it outside the worktree and runs
   `gate.py review <name> --file <report.json>`.

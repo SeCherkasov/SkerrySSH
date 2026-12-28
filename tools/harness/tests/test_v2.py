@@ -125,27 +125,6 @@ class TestPlan(SandboxCase):
         self.assertFalse(evidence.current(stage, self.cwd))
 
 
-class TestAgents(SandboxCase):
-    def test_profiles_are_explicit_and_never_maximum(self):
-        from harness import agents
-        for name in ("explorer", "worker", "skerry-reviewer", "skerry-kotlin-reviewer", "skerry-security-reviewer"):
-            selected = agents.profile(name, self.cwd)
-            self.assertTrue(selected["model"])
-            self.assertIn(selected["reasoning_effort"], ("low", "medium", "high"))
-            self.assertEqual(selected["fork_turns"], "none")
-        self.assertEqual(agents.profile("explorer", self.cwd)["reasoning_effort"], "low")
-
-    def test_native_configs_match_portable_profiles(self):
-        import tomllib
-        from harness import agents
-        for file in agents.sync_configs(self.cwd):
-            config = tomllib.loads(Path(file).read_text())
-            selected = agents.profile(config["name"], self.cwd)
-            self.assertEqual(config["model"], selected["model"])
-            self.assertEqual(config["model_reasoning_effort"], selected["reasoning_effort"])
-            self.assertIn("Harness v2 report", config["developer_instructions"])
-
-
 class TestProcessLifecycle(SandboxCase):
     @unittest.skipUnless(Path("/proc").exists(), "Linux process inventory")
     def test_success_reaps_detached_children_but_preserves_unrelated_process(self):

@@ -12,10 +12,9 @@ python3 tools/harness/gate.py run
 python3 tools/harness/gate.py verify
 python3 tools/harness/gate.py run checks selftest
 python3 tools/harness/gate.py red --file shared/src/commonTest/kotlin/FooTest.kt --tests '*FooTest*'
-python3 tools/harness/gate.py agent-plan --json
+python3 tools/harness/gate.py reviewers --json
 python3 tools/harness/gate.py skill-plan --focus coroutines --focus architecture --json
 python3 tools/harness/gate.py install-hooks
-python3 tools/harness/gate.py sync-agents
 python3 tools/harness/selftest.py
 ```
 
@@ -27,7 +26,7 @@ JSON responses include status, summary, next_actions and artifacts; `run --json`
 
 ## ECC guidance
 
-`plan`, `agent-plan`, `reviewers`, `skill-plan` and `review-start` accept repeated `--focus` topics
+`plan`, `reviewers`, `skill-plan` and `review-start` accept repeated `--focus` topics
 and `--ecc-root /path/to/ecc/plugin`. The root also accepts `ECC_PLUGIN_ROOT`; a single local cache
 version is discovered automatically. Ambiguous caches stay unresolved. No plugin files are copied
 into the repository, and no cache/version path is pinned in project policy.
@@ -35,7 +34,8 @@ into the repository, and no cache/version path is pinned in project policy.
 Skill entries contain `name`, relative `source`, absolute `path` (or null) and source status:
 `available`, `missing` or `unresolved`. Availability proves location only. Read the selected
 SKILL.md and required references before use. Resolve names against the current session catalogue
-when necessary; report missing guidance. The printed `instruction` travels with a subagent task.
+when necessary and report missing guidance. The printed `instruction` travels with a subagent task.
+`skill-plan` returns the guidance directly. The other commands include it under `capabilities`.
 
 | Scope/topic | Skills | Optional specialist prompts |
 |---|---|---|
@@ -51,17 +51,19 @@ when necessary; report missing guidance. The printed `instruction` travels with 
 | `--focus build` | — | kotlin-build-resolver |
 | `--focus errors` / `coverage` | kotlin-testing for coverage | silent-failure-hunter / pr-test-analyzer |
 
-Specialists include a bounded `dispatch`, prompt source and `execution_role` fallback. They remain
-read-only and run no builds. A suggestion neither launches an agent nor closes a required review.
-Parent agents verify specialist findings and fix them or explain rejection in the handoff.
-`review-start` also includes role-specific skills for required reviewers. `sync-agents` writes the
-loading instruction into native configs; per-task selections still come from launch dispatches.
+Specialist entries point to optional prompts for read-only analysis. Parent agents run builds,
+verify specialist findings and fix them or explain rejection in the handoff. Required reviews
+need their own receipts. `review-start` includes the skills selected for that reviewer.
 
 ## Reviews
 
+The execution environment provides agent selection and launch settings. `reviewers` lists the
+required reviewers, prompt paths and review deltas. `review-start` records the snapshot and
+returns the prompt path, launch token, delta, skill guidance and JSON report template.
+
 ```sh
 python3 tools/harness/gate.py review-start skerry-reviewer --json > /tmp/skerry-review-request.json
-# Launch read-only agent with the printed model/effort, token, delta and relevant contracts.
+# Give the independent reviewer the request, referenced prompt and relevant contracts.
 python3 tools/harness/gate.py review skerry-reviewer --file /tmp/skerry-review-report.json
 python3 tools/harness/gate.py resolve TOKEN F1 fixed --reason 'Regression test X passes; fixed bounds check in Y.'
 ```
@@ -97,7 +99,7 @@ match the index; push requires a clean worktree and the verified HEAD, and prote
 PR creation uses explicit `verify`; there is no shell-command parser or additional confirmation prompt.
 Git hooks remain bypassable by Git's own options; CI provides independent build checks.
 
-`doctor` reports JDK/SDK/display, hook installation and dispatch configuration. Environment warnings
+`doctor` reports JDK/SDK/display and hook installation. Environment warnings
 irrelevant to the current plan do not prevent a harness-only check. There is no broad cache purge,
 global daemon kill or implicit downgrade on state errors. A failed stage's output lives in
 `.git/skerry-harness-v2/logs`; fix the cause and rerun the same plan.
@@ -109,7 +111,6 @@ global daemon kill or implicit downgrade on state errors. A failed stage's outpu
 - `evidence.py`: versioned receipts, atomic transactions, OS locks.
 - `runner.py`: execution, targeted JUnit collection, RED evidence.
 - `reviews.py`: launch snapshots, structured findings and resolutions.
-- `agents.toml` / `agents.py`: bounded model/effort profiles and dispatch plans.
 - `capabilities.py`: scoped ECC skill references and optional specialist prompt routing.
 - `environment.py`: diagnostics and native delivery guard.
 - `checks.py`: retained project rules over added lines.
