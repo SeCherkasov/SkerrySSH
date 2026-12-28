@@ -202,7 +202,13 @@ class CredentialManagerController(
         credentials = store.all()
     }
 
-    /** Called only after the combined SSH import snapshot has committed. */
+    /** Allocate the binding without saving a standalone secret. */
+    internal fun newCredential(draft: CredentialDraft) = Credential(newId(), draft.label, draft.toSecret())
+
+    /** Only for in-memory hosts without a shared vault batch. */
+    internal fun putPreview(credential: Credential) = store.put(credential)
+
+    /** Called only after a combined snapshot has committed. */
     internal fun recordImported(imported: List<Credential>) {
         imported.forEach { record(it.id, CredentialUsageLog::recordAdded) }
     }

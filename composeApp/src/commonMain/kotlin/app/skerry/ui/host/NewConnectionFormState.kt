@@ -42,9 +42,8 @@ enum class AuthMode { ASK, INTERACTIVE, EXISTING, NEW_PASSWORD, NEW_KEY }
  * [app.skerry.ui.host.NewConnectionFormStateTest]; the UI just wires fields and the Save button.
  *
  * Auth ([authMode]) resolves to a keychain secret id via [resolveCredentialId]: for new secrets
- * the form doesn't write to the vault itself, it calls the passed-in `saveCredential` (usually
- * [app.skerry.ui.identity.CredentialManagerController.save]) — the side effect stays outside, so
- * the selection logic is testable. Tags are kept in canonical form ([normalizeTag]), edited via
+ * [ConnectionSave] allocates an id and stages the secret for the same write as the profile.
+ * Tags are kept in canonical form ([normalizeTag]), edited via
  * [addTag]/[removeTag] and go into the draft. [aiPolicy] is the per-host AI policy (see
  * [app.skerry.shared.ai.AiPolicy]), also carried into the draft.
  */
@@ -324,7 +323,7 @@ class NewConnectionFormState {
      * Resolve [Host.credentialId] (keychain secret id) for the draft: for [AuthMode.EXISTING], the
      * selected secret; for new secrets, create it via [saveCredential] and return the id; for
      * [AuthMode.ASK], `null` (no secret stored). [saveCredential] is called only for new secrets
-     * (writes to the vault); if it returns `null`, there's no attachment.
+     * and can allocate an id without writing to storage. A null result means no attachment.
      */
     fun resolveCredentialId(saveCredential: (CredentialDraft) -> String?): String? = when {
         // Telnet/Serial have no auth, no secret gets attached. VNC and RDP do authenticate (password),

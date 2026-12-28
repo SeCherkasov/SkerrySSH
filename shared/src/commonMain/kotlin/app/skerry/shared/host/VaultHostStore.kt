@@ -50,7 +50,15 @@ class VaultHostStore(
 
     override fun put(host: Host) = putAll(listOf(host))
 
-    override fun putAll(hosts: List<Host>): Unit = vault.transaction {
+    override fun putAll(hosts: List<Host>) = upsert(hosts, null) {}
+
+    /** A connection's new secret must never be persisted separately from the profile using it. */
+    fun putConnection(host: Host, credential: Credential?, beforeCommit: () -> Unit) {
+        require(credential == null || credential.id == host.credentialId && credential.id != host.id)
+        upsert(listOf(host), credential, beforeCommit)
+    }
+
+    private fun upsert(hosts: List<Host>, credential: Credential?, beforeCommit: () -> Unit): Unit = vault.transaction {
         if (hosts.isEmpty()) return@transaction
         // Keep an unreadable order intact while still saving the profiles.
         val current = layout.readOrNull()
@@ -59,7 +67,8 @@ class VaultHostStore(
             val added = hosts.map { host -> host.id }.filter { id -> known.add(id) }
             it.copy(hostOrder = it.hostOrder + added)
         }
-        commitBatch(hosts, current, updated)
+        if (credential != null) check(vault.records().none { it.id == credential.id })
+        commitBatch(hosts, current, updated, beforeCommit, listOfNotNull(credential))
     }
 
     /** Plan against the authoritative labels and commit file references, profiles and order together. */

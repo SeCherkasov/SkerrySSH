@@ -62,6 +62,8 @@
     <string name="conn_save">Kaydet</string>
     <string name="conn_save_changes">Değişiklikleri kaydet</string>
     <string name="conn_save_connection">Bağlantıyı kaydet</string>
+    <string name="conn_save_failed">Bağlantı kaydedilemedi. Kasayı kontrol edip tekrar deneyin.</string>
+    <string name="conn_refresh_failed">Bağlantı kaydedildi. Liste yenilenemedi.</string>
     <string name="conn_create">Oluştur</string>
     <string name="conn_footer_encrypted">Kasanızda şifreli</string>
 

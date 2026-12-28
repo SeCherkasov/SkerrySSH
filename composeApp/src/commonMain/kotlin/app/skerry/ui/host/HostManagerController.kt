@@ -17,6 +17,7 @@ import app.skerry.shared.ssh.SshConfigHost
 import app.skerry.shared.ssh.SshConfigImport
 import app.skerry.shared.host.VaultHostStore
 import app.skerry.shared.ssh.SshConfigImportPlan
+import app.skerry.shared.vault.Credential
 import app.skerry.shared.tag.normalizeTags
 import app.skerry.ui.design.filteredIndexToFull
 
@@ -102,42 +103,68 @@ class HostManagerController(
      * newly created record.
      */
     fun save(draft: HostDraft): String {
+        val host = prepareHost(draft)
+        store.put(host)
+        reload()
+        return host.id
+    }
+
+    /** Capture the form and session-owned preferences before dispatching any storage work. */
+    internal fun prepareHost(draft: HostDraft): Host {
         val id = draft.id ?: newId()
-        store.put(
-            Host(
-                id = id,
-                label = draft.label,
-                address = draft.address,
-                port = draft.port,
-                username = draft.username,
-                group = draft.group,
-                credentialId = draft.credentialId,
-                interactiveAuth = draft.interactiveAuth,
-                tags = normalizeTags(draft.tags),
-                aiPolicy = draft.aiPolicy,
-                connectionType = draft.connectionType,
-                jumpHostId = draft.jumpHostId,
-                jumpViaShell = draft.jumpViaShell,
-                agentForwarding = draft.agentForwarding,
-                agentKeyIds = draft.agentKeyIds,
-                confirmAgentSignatures = draft.confirmAgentSignatures,
-                keepAliveSeconds = draft.keepAliveSeconds,
-                notes = draft.notes,
-                container = draft.container,
-                // Not a form field — toggled from the live session; a form save must not reset it.
-                // A NEW remote-desktop profile starts following the window (F-06): that is what
-                // every mature client defaults to, and a fixed-size desktop in a differently sized
-                // viewport is a scaled, soft picture.
-                vncResizeToWindow = find(id)?.vncResizeToWindow ?: draft.connectionType.isRemoteDesktop,
-                vncQuality = find(id)?.vncQuality ?: app.skerry.shared.graphics.RemoteDesktopQuality.Auto,
-                // On an RDP profile the draft owns these: the form was prefilled from the stored
-                // spec, so it carries the farm routing token back even though nobody edits it.
-                // Any other profile type keeps what is stored — it has no RDP fields to speak with.
-                rdp = if (draft.connectionType.isRdp) draft.rdp else find(id)?.rdp,
-            ),
+        val previous = draft.id?.let(::find)
+        return Host(
+            id = id,
+            label = draft.label,
+            address = draft.address,
+            port = draft.port,
+            username = draft.username,
+            group = draft.group,
+            credentialId = draft.credentialId,
+            interactiveAuth = draft.interactiveAuth,
+            tags = normalizeTags(draft.tags),
+            aiPolicy = draft.aiPolicy,
+            connectionType = draft.connectionType,
+            jumpHostId = draft.jumpHostId,
+            jumpViaShell = draft.jumpViaShell,
+            agentForwarding = draft.agentForwarding,
+            agentKeyIds = draft.agentKeyIds.toList(),
+            confirmAgentSignatures = draft.confirmAgentSignatures,
+            keepAliveSeconds = draft.keepAliveSeconds,
+            notes = draft.notes,
+            container = draft.container,
+            // Not a form field — toggled from the live session; a form save must not reset it.
+            // A NEW remote-desktop profile starts following the window (F-06): that is what
+            // every mature client defaults to, and a fixed-size desktop in a differently sized
+            // viewport is a scaled, soft picture.
+            vncResizeToWindow = previous?.vncResizeToWindow ?: draft.connectionType.isRemoteDesktop,
+            vncQuality = previous?.vncQuality ?: app.skerry.shared.graphics.RemoteDesktopQuality.Auto,
+            // On an RDP profile the draft owns these: the form was prefilled from the stored
+            // spec, so it carries the farm routing token back even though nobody edits it.
+            // Any other profile type keeps what is stored — it has no RDP fields to speak with.
+            rdp = if (draft.connectionType.isRdp) draft.rdp else previous?.rdp,
         )
-        hosts = canonicalHosts()
-        return id
+    }
+
+    internal fun persistConnection(
+        host: Host,
+        credential: Credential?,
+        putPreview: (Credential) -> Unit,
+        beforeCommit: () -> Unit,
+    ) {
+        if (store is VaultHostStore) return store.putConnection(host, credential, beforeCommit)
+        // Manual stores have no batch API. Write the host first so a rejected host leaves no secret.
+        val previous = if (credential != null) store.all().find { it.id == host.id } else null
+        beforeCommit()
+        store.put(host)
+        if (credential != null) {
+            try {
+                putPreview(credential)
+            } catch (e: Exception) {
+                if (previous == null) store.remove(host.id) else store.put(previous)
+                throw e
+            }
+        }
     }
 
     /**

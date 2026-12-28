@@ -62,6 +62,8 @@
     <string name="conn_save">Сохранить</string>
     <string name="conn_save_changes">Сохранить изменения</string>
     <string name="conn_save_connection">Сохранить подключение</string>
+    <string name="conn_save_failed">Не удалось сохранить подключение. Проверьте хранилище и повторите попытку.</string>
+    <string name="conn_refresh_failed">Подключение сохранено. Не удалось обновить список.</string>
     <string name="conn_create">Создать</string>
     <string name="conn_footer_encrypted">Зашифровано в хранилище</string>
 
