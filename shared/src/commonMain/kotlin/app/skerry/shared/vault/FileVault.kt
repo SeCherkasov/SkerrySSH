@@ -297,8 +297,6 @@ class FileVault(
                 continue
             }
             if (!outranks(local, r)) continue
-            // An authentic pre-deletion ciphertext is still stale after local compaction.
-            if (versions[r.id]?.supersedes(r) == true) continue
             // Trial-decrypt before storing: the AAD binds the metadata the record claims, so a
             // compromised server can't roll a record back by replaying an old genuine ciphertext
             // with a bumped version, forge a tombstone from a live blob, or replace a readable
@@ -308,6 +306,8 @@ class FileVault(
                 rejected += r
                 continue
             }
+            // An authentic pre-deletion ciphertext is still stale after local compaction.
+            if (versions[r.id]?.supersedes(r) == true) continue
             if (index >= 0) working[index] = r else {
                 positions[r.id] = working.size
                 working += r
@@ -375,22 +375,26 @@ class FileVault(
 
     private fun store(id: String, type: RecordType, payload: ByteArray, minVersion: Long): Unit = synchronized(lock) {
         val key = requireUnlocked()
-        val currentMeta = session()
         val index = records.indexOfId(id)
+        // The first write or merge of a restored id consumes its compacted version. Subsequent
+        // edits (including each command in terminal history) already have the live clock.
+        val versions = if (index < 0) session().libraryVersions(crypto, key) else emptyMap()
         // A record is located by id ALONE, and not every id is this device's to choose: a team id, a
         // peer's account id and a scope id all arrive from the sync server. Re-typing a record in place
         // would let a server that names a team after another store's record have this client overwrite
         // it — a verified peer fingerprint replaced by a team key, and the next rotation sealed to
-        // whatever key the server publishes (#319). An id belongs to one type for its whole life.
+        // whatever key the server publishes (#319). Only physical removal releases the id.
         require(index < 0 || records[index].type == type) { "record id already holds a ${records[index].type}" }
-        val version = maxOf(if (index >= 0) records[index].version + 1 else 1L, minVersion)
+        val previous = maxOf(records.getOrNull(index)?.version ?: 0L, versions[id]?.version ?: 0L)
+        check(previous < Long.MAX_VALUE)
+        val version = maxOf(previous + 1, minVersion)
         val at = now()
         val blob = crypto.seal(key, payload, recordAad(id, type, version, deviceId, deleted = false, updatedAt = at))
         val record = VaultRecord(id, type, version, at, deviceId, deleted = false, blob = blob)
         val updated = records.toMutableList().also {
             if (index >= 0) it[index] = record else it += record
         }
-        commit(currentMeta, updated)
+        commitWithVersions(updated, versions, listOf(id))
         _localChanges.tryEmit(Unit) // commit succeeded → wake live-sync push
     }
 
@@ -426,8 +430,11 @@ class FileVault(
         val drop = ids.toHashSet()
         // Only removes TOMBSTONES from the list: a live (newer, not-yet-pushed) record with the same
         // id is kept — the next push will carry it, or unpushed data would be lost.
-        // An older device or backup can still supply a live pin under its original address.
-        val (removed, updated) = records.partition { it.id in drop && it.deleted && it.type != RecordType.KNOWN_HOST }
+        // Known-host revocations stay local even if a server requests their compaction.
+        // For CAs and credentials rememberDeletions keeps the clock without a pushable record.
+        val (removed, updated) = records.partition {
+            it.id in drop && it.deleted && it.type != RecordType.KNOWN_HOST
+        }
         if (updated.size == records.size) return@synchronized // nothing to compact — leave the file untouched
         commit(currentMeta.rememberDeletions(removed, crypto, requireUnlocked()), updated)
     }
