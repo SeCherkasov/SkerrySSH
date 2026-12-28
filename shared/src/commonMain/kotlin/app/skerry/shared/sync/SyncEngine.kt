@@ -7,6 +7,8 @@ import app.skerry.shared.vault.VaultRecord
 import app.skerry.shared.vault.hasLegacyAddress
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Record types introduced after servers were already deployed in the field. They are pushed in a
@@ -102,7 +104,7 @@ data class SyncOutcome(
  * and the server via [SyncClient], resolving LWW conflicts inside [Vault.mergeRemote]. Operates on
  * ciphertext blobs — never decrypts the payload (zero-knowledge); the cursor is held by [SyncStateStore].
  *
- * One [sync] cycle: pull delta -> merge into vault -> push all local records -> pull again (to
+ * One [sync] cycle: pull delta -> merge into vault -> push unconfirmed records -> pull after a push (to
  * pick up what was just pushed plus any concurrent remote changes, so the cursor doesn't skip
  * them). Requires an unlocked vault.
  */
@@ -129,8 +131,17 @@ class SyncEngine(
     private val canPush: () -> Boolean = { true },
 ) {
 
-    suspend fun sync(session: SyncSession): SyncOutcome {
-        var cursor = state.cursor(session.accountId)
+    private val cycle = Mutex()
+    private var confirmed: PushAcknowledgements? = null
+    private var recovered = 0L
+
+    /** Increment [recoveryGeneration] to recover even a server restore invisible to a delta GET. */
+    suspend fun sync(session: SyncSession, recoveryGeneration: Long = 0): SyncOutcome = cycle.withLock {
+        val previous = confirmed
+        confirmed = null // A cancelled or failed cycle must not publish partial confirmations.
+        var cursor = if (recoveryGeneration > recovered) 0L else state.cursor(session.accountId)
+        var pushes = previous?.takeIf { it.resumes(session.accountId, cursor) }
+            ?: PushAcknowledgements(session.accountId)
         var pulled = 0
         var rejected = 0
         val changedTypes = mutableSetOf<RecordType>()
@@ -140,32 +151,58 @@ class SyncEngine(
             m.applied.forEach { changedTypes += it.type }
         }
 
-        cursor = drainPull(session, cursor, onMerged)
+        var pushed = 0
+        var restarted = false
+        while (true) {
+            cursor = drainPull(session, cursor, pushes, onMerged, trackReplays = cursor == 0L)
+            val sent = if (pushes.rolledBack) 0 else pushChanges(session, pushes)
+            pushed += sent
+            // Only a pull can move the cursor past concurrent peer changes.
+            if (sent > 0 && !pushes.rolledBack) cursor = drainPull(session, cursor, pushes, onMerged)
+            if (!pushes.rolledBack) break
+            // An empty GET can echo a stale cursor. If PUT reveals the restore, even records
+            // skipped earlier in this pass must be sent before reporting success. Re-read the
+            // restored settings first and bound the retry against a repeatedly regressing peer.
+            check(!restarted) { "Sync cursor regressed during recovery" }
+            restarted = true
+            cursor = 0
+            pushes = PushAcknowledgements(session.accountId)
+        }
 
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        check(vault.isUnlocked)
+        state.setCursor(session.accountId, cursor)
+        context.ensureActive()
+        recovered = maxOf(recovered, recoveryGeneration)
+        if (canPush()) {
+            pushes.complete(cursor)
+            confirmed = pushes
+        }
+        SyncOutcome(pulled = pulled, pushed = pushed, cursor = cursor, rejected = rejected, changedTypes = changedTypes.toSet())
+    }
+
+    private suspend fun pushChanges(session: SyncSession, pushes: PushAcknowledgements): Int {
+        val snapshot = outgoingSnapshot()
+        val pending = pushes.pending(snapshot?.second.orEmpty())
+        if (snapshot == null || pending.isEmpty()) return 0
+        val (recentTypes, records) = pending.partition { it.type in TYPES_NEWER_THAN_SOME_SERVERS }
+        return pushSnapshot(session, snapshot.first, records.pushBatches(), recentTypes.pushBatches(), pushes)
+    }
+
+    private suspend fun outgoingSnapshot(): Pair<Long, List<VaultRecord>>? {
         // A device-local decision opens the payload. Keep it, the settings and the record
         // snapshot under the same lock, then size and send the ciphertext outside the lock.
         val context = currentCoroutineContext()
-        val snapshot = if (canPush()) vault.transaction {
+        if (!canPush()) return null
+        return vault.transaction {
             if (!canPush()) return@transaction null
             val filter = settings()
             vault.revision to vault.records().filter {
                 context.ensureActive()
                 !it.hasLegacyAddress() && filter.shouldSync(it.type, it.id) && !deviceLocal.blocksOutgoing(it)
             }
-        } else null
-        val pushed = snapshot?.let { (revision, local) ->
-            val (recentTypes, records) = local.partition { it.type in TYPES_NEWER_THAN_SOME_SERVERS }
-            pushSnapshot(session, revision, records.pushBatches(), recentTypes.pushBatches())
-        } ?: 0
-
-        // Pull again: picks up our own just-pushed records (merge is idempotent) and any remote
-        // changes with a serverSeq between the first pull and the push, so the cursor doesn't skip them.
-        cursor = drainPull(session, cursor, onMerged)
-
-        context.ensureActive()
-        check(vault.isUnlocked)
-        state.setCursor(session.accountId, cursor)
-        return SyncOutcome(pulled = pulled, pushed = pushed, cursor = cursor, rejected = rejected, changedTypes = changedTypes.toSet())
+        }
     }
 
     /** Never keep sending a snapshot across cancellation, lock/unlock or a change to the filter. */
@@ -175,11 +212,16 @@ class SyncEngine(
     }
 
     /** Returns the server failure for the batch policy to handle. Cancellation always propagates. */
-    private suspend fun pushRefusal(session: SyncSession, batch: List<RemoteRecord>, revision: Long): SyncException? {
+    private suspend fun pushRefusal(
+        session: SyncSession,
+        batch: List<RemoteRecord>,
+        revision: Long,
+        pushes: PushAcknowledgements,
+    ): SyncException? {
         checkSnapshot(revision)
         val refusal = try {
             // A push response can include a peer's higher cursor. Only drainPull may advance ours.
-            client.push(session, batch)
+            pushes.pushed(batch, client.push(session, batch))
             null
         } catch (e: SyncException) {
             e
@@ -193,13 +235,14 @@ class SyncEngine(
         revision: Long,
         core: List<List<RemoteRecord>>,
         optional: List<List<RemoteRecord>>,
+        pushes: PushAcknowledgements,
     ): Int {
         var pushed = 0
         val deferred = mutableListOf<DeferredPush>()
 
         suspend fun send(batch: List<RemoteRecord>, newer: Boolean, mayDefer: Boolean) {
-            if (!canPush()) return
-            val refusal = pushRefusal(session, batch, revision)
+            if (pushes.rolledBack || !canPush()) return
+            val refusal = pushRefusal(session, batch, revision, pushes)
             when {
                 refusal == null -> pushed += batch.size
                 mayDefer && refusal.isStorageQuota() -> deferred += DeferredPush(batch, newer, pushed, refusal)
@@ -214,13 +257,25 @@ class SyncEngine(
 
         for (batch in core) send(batch, newer = false, mayDefer = true)
         for (batch in optional) send(batch, newer = true, mayDefer = true)
-        // The server checks net growth per PUT. A subsequent shrink can make room for a
-        // previously refused batch. Replay it at most once and only after another PUT succeeded.
-        for (pending in deferred) {
-            if (pushed == pending.pushedBefore) throw pending.refusal
+        retryDeferred(deferred, pushes, { pushed }) { pending ->
             send(pending.records, pending.newer, mayDefer = false)
         }
         return pushed
+    }
+
+    private suspend fun retryDeferred(
+        deferred: List<DeferredPush>,
+        pushes: PushAcknowledgements,
+        sentCount: () -> Int,
+        retry: suspend (DeferredPush) -> Unit,
+    ) {
+        // The server checks net growth per PUT. A subsequent shrink can make room for a
+        // previously refused batch. Replay it at most once and only after another PUT succeeded.
+        for (pending in deferred) {
+            if (pushes.rolledBack) break
+            if (sentCount() == pending.pushedBefore) throw pending.refusal
+            retry(pending)
+        }
     }
 
     private fun optionalSubsets(batch: List<RemoteRecord>): Collection<List<RemoteRecord>> {
@@ -236,8 +291,15 @@ class SyncEngine(
     )
 
     /** Pulls delta pages until an empty one (the server pages the delta), merging each page into the vault. */
-    private suspend fun drainPull(session: SyncSession, from: Long, onMerged: (MergeResult) -> Unit): Long {
+    private suspend fun drainPull(
+        session: SyncSession,
+        from: Long,
+        pushes: PushAcknowledgements,
+        onMerged: (MergeResult) -> Unit,
+        trackReplays: Boolean = false,
+    ): Long {
         var cursor = from
+        var local: MutableMap<String, VaultRecord>? = null
         // Filter is read once per drainPull and re-read only after an incoming SETTINGS record is
         // applied (it's a singleton, changes rarely) — not on every page (vault.records()+AEAD is costly).
         var filter = settings()
@@ -246,38 +308,57 @@ class SyncEngine(
             check(vault.isUnlocked)
             val page = client.pull(session, cursor)
             currentCoroutineContext().ensureActive()
+            pushes.pulled(page, cursor)
+            check(page.cursor >= 0) { "Invalid sync cursor" }
+            if (pushes.rolledBack) return cursor
             if (page.records.isNotEmpty()) {
-                val incoming = page.records.mapNotNull { it.toVaultRecord() }
-                // Shareable settings records are applied first (they control the filter): on
-                // a fresh device, a "Snippets" disable must take effect before snippets from the
-                // same page get applied. The filter is re-read after merging them.
-                // Known edge case: if a disable arrives in the same page as a record of that type
-                // pushed before the disable, that record is dropped (its serverSeq is past the
-                // cursor). Re-enabling the type triggers a full re-pull that recovers it.
-                val settingsRecords = incoming.filter {
-                    it.type == RecordType.SETTINGS &&
-                        filter.shouldSync(it.type, it.id) &&
-                        !deviceLocal.blocksIncoming(it)
+                // Index once for a nonempty full GET. Subsequent pages can add only rows the vault
+                // accepted. The outgoing snapshot is still taken afresh after the last page.
+                if (trackReplays && cursor == 0L && canPush()) {
+                    local = vault.records().associateByTo(mutableMapOf()) { it.id }
                 }
-                if (settingsRecords.isNotEmpty()) {
-                    onMerged(vault.mergeRemote(settingsRecords))
-                    filter = settings()
+                val index = local
+                filter = mergePage(page, filter) { result ->
+                    if (index != null) result.applied.associateByTo(index) { it.id }
+                    onMerged(result)
                 }
-                val rest = incoming.filter {
-                    it.type != RecordType.SETTINGS &&
-                        filter.shouldSync(it.type, it.id) &&
-                        !deviceLocal.blocksIncoming(it)
-                }
-                if (rest.isNotEmpty()) onMerged(vault.mergeRemote(rest))
             }
             // Compact after merge: otherwise a tombstone just merged from this same page would
             // immediately reappear in the vault. Idempotent — the list arrives on every pull while
             // the tombstone is still alive.
             if (page.compactedIds.isNotEmpty()) vault.compact(page.compactedIds)
+            if (local != null) pushes.matchFullPull(page, local)
             if (page.records.isEmpty()) return cursor
             if (page.cursor <= cursor) return page.cursor // guard against looping if the cursor doesn't advance
             cursor = page.cursor
         }
+    }
+
+    private fun mergePage(page: RecordPage, initial: SyncSettings, onMerged: (MergeResult) -> Unit): SyncSettings {
+        var filter = initial
+        val incoming = page.records.mapNotNull { it.toVaultRecord() }
+        // Shareable settings records are applied first (they control the filter): on
+        // a fresh device, a "Snippets" disable must take effect before snippets from the
+        // same page get applied. The filter is re-read after merging them.
+        // Known edge case: if a disable arrives in the same page as a record of that type
+        // pushed before the disable, that record is dropped (its serverSeq is past the
+        // cursor). Re-enabling the type triggers a full re-pull that recovers it.
+        val settingsRecords = incoming.filter {
+            it.type == RecordType.SETTINGS &&
+                filter.shouldSync(it.type, it.id) &&
+                !deviceLocal.blocksIncoming(it)
+        }
+        if (settingsRecords.isNotEmpty()) {
+            onMerged(vault.mergeRemote(settingsRecords))
+            filter = settings()
+        }
+        val rest = incoming.filter {
+            it.type != RecordType.SETTINGS &&
+                filter.shouldSync(it.type, it.id) &&
+                !deviceLocal.blocksIncoming(it)
+        }
+        if (rest.isNotEmpty()) onMerged(vault.mergeRemote(rest))
+        return filter
     }
 
     /** `null` for an unrecognized server type (skipped; the server validates them, client stays resilient). */

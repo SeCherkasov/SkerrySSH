@@ -100,7 +100,7 @@ class SyncCoordinator(
      * Factory for one sync cycle over the active client — injection point for [runSync] tests (see
      * [SyncRunner]). `null` (prod) — the real [SyncEngine] over vault/cursor/settings.
      */
-    engineFactory: ((SyncClient) -> SyncRunner)? = null,
+    private val engineFactory: ((SyncClient) -> SyncRunner)? = null,
     /** Health-ping poll period — test injection point (prod keeps [HEALTH_POLL_MS]). */
     healthPollMs: Long = HEALTH_POLL_MS,
 ) {
@@ -263,26 +263,6 @@ class SyncCoordinator(
     // owns and no other one can resolve, so they never travel in either direction (issue #174).
     private val deviceLocal = DeviceLocalRecords(vault)
 
-    private val engineFactory: (SyncClient) -> SyncRunner = engineFactory
-        // The engine knows only the session it syncs, and a session carries no server — so the cursor is
-        // pinned to the link the cycle belongs to here, where it is known ([cursorKey], issue #242).
-        ?: { c ->
-            SyncRunner { s ->
-                // No link means no session, and this runs inside one. Refuse rather than fall back to the
-                // account id: that key is one nothing else reads any more, so a cycle filed under it would
-                // strand its progress silently and re-pull everything for good. The failure surfaces on
-                // the status like any other failed cycle.
-                val key = cursorKey() ?: error("no active link for a live session")
-                SyncEngine(
-                    c,
-                    vault,
-                    KeyedStateStore(syncState, key),
-                    settings = { settingsStore.load() },
-                    deviceLocal = deviceLocal,
-                ).sync(s)
-            }
-        }
-
     /** Sealing the refresh token under the vault dataKey for "keep connected" (see [SealedTokenCodec]). */
     private val tokens = SealedTokenCodec(crypto)
     private val recovery = SyncSessionRecovery(tokens)
@@ -301,13 +281,15 @@ class SyncCoordinator(
      * published in — one immutable value, because every pair of these that is read separately can be read
      * across a connect to another server (issue #240).
      */
-    private class LiveSession(
+    private data class LiveSession(
         val client: SyncClient,
         val session: SyncSession,
         val epoch: Long,
         val link: ServerLink,
         val team: TeamClient?,
         val share: SessionShareClient?,
+        val engine: SyncEngine,
+        val recoveryGeneration: Long = 0,
     )
 
     // @Volatile: written/read from independent coroutines on [scope] (Dispatchers.Default thread pool):
@@ -374,7 +356,7 @@ class SyncCoordinator(
     fun currentTeamLink(): TeamLink? {
         val live = liveRef ?: return null
         val team = live.team ?: return null
-        return TeamLink(live.session, team, live.link.cursorKey)
+        return TeamLink(live.session, team, live.link.cursorKey, live.recoveryGeneration)
     }
 
     private fun newLiveSession(c: SyncClient, s: SyncSession, epoch: Long, link: ServerLink): LiveSession {
@@ -384,7 +366,9 @@ class SyncCoordinator(
         }
         val team = (c as? TeamClient)?.let { AuthenticatedTeamClient(it, requests) }
         val share = (c as? SessionShareClient)?.let { AuthenticatedShareClient(it, requests) }
-        return LiveSession(c, s, epoch, link, team, share)
+        // Confirmations live exactly as long as this link, including token refreshes.
+        val engine = SyncEngine(c, vault, KeyedStateStore(syncState, link.cursorKey), settingsStore::load, deviceLocal)
+        return LiveSession(c, s, epoch, link, team, share, engine)
     }
 
     /** Refresh a rejected Teams request once, scoped to the transport and generation that began it. */
@@ -1404,7 +1388,7 @@ class SyncCoordinator(
         }
     }
 
-    /** Run one sync cycle (pull/merge/push). No-op if not connected. */
+    /** Manual recovery re-reads the server and sends every eligible record. No-op if not connected. */
     fun syncNow() = requestPull(manual = true)
 
     private fun requestPull(manual: Boolean) {
@@ -1412,7 +1396,10 @@ class SyncCoordinator(
         launchPull {
             syncMutex.withLock {
                 val live = liveRef?.takeIf { it.epoch == epoch } ?: return@withLock
-                if (manual) _status.value = SyncStatus.Busy
+                if (manual) {
+                    liveRef = live.copy(recoveryGeneration = live.recoveryGeneration + 1)
+                    _status.value = SyncStatus.Busy
+                }
                 runSyncLocked(live.client, live.session)
             }
         }
@@ -1616,7 +1603,10 @@ class SyncCoordinator(
 
     // One sync attempt + the Online bookkeeping; exceptions propagate to runSyncLocked.
     private suspend fun runSyncAttempt(c: SyncClient, s: SyncSession) {
-        val outcome = catalogRefresh.sync { engineFactory(c).sync(s) }
+        val outcome = catalogRefresh.sync {
+            val live = checkNotNull(liveRef)
+            engineFactory?.invoke(c)?.sync(s) ?: live.engine.sync(s, live.recoveryGeneration)
+        }
         retireDischargedDebt(s.accountId)
         _status.value = SyncStatus.Online(s.accountId, outcome.pushed, outcome.pulled, outcome.changedTypes)
         if (outcome.rejected > 0) runCatching { onRecordsRejected(outcome.rejected) }
@@ -1725,7 +1715,7 @@ class SyncCoordinator(
         if (live.session !== stale) return RefreshResult.StandDown
         // Same generation: a rotation is the same session with new tokens, and the subscriptions that
         // belong to it must keep running.
-        liveRef = LiveSession(live.client, fresh, live.epoch, live.link, live.team, live.share)
+        liveRef = live.copy(session = fresh)
         resealRefreshToken(fresh)
         return RefreshResult.Refreshed
     }

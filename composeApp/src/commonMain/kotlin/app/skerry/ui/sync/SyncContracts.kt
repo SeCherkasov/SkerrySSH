@@ -142,6 +142,8 @@ data class TeamLink(
      * two servers share it — issue #242, one store over.
      */
     val linkKey: String,
+    /** Manual account recovery also requests a full pass on each space's next sync. */
+    val recoveryGeneration: Long = 0,
 )
 
 /** The same pairing for the session-sharing relay — see [TeamLink]. */

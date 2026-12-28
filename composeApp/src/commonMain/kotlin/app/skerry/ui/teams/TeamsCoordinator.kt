@@ -36,6 +36,7 @@ import app.skerry.shared.vault.Vault
 import app.skerry.shared.vault.VaultCrypto
 import app.skerry.ui.sync.TeamLink
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,6 +46,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import app.skerry.shared.terminal.epochMillis
 import app.skerry.shared.host.VaultHostStore
 import app.skerry.shared.runbook.VaultRunbookStore
@@ -215,6 +217,7 @@ class TeamsCoordinator(
     /** Generator of client-side ids (teams and scopes) — a UUID in production. */
     private val newId: () -> String,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val syncDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val onTeamsChanged: () -> Unit = {},
 ) {
 
@@ -271,9 +274,11 @@ class TeamsCoordinator(
     }
 
 
-    private val spaceSync: TeamSpaceSync = TeamSpaceSync(live, spaces, syncMutex, teamState) { ref, pulled ->
-        if (pulled > 0) _revision.value++
-        _lastSyncedAt.update { it + (ref.teamId to epochMillis()) }
+    private val spaceSync: TeamSpaceSync = TeamSpaceSync(
+        live, spaces, syncMutex, teamState, syncDispatcher,
+    ) { ref, changed, completed ->
+        if (changed) _revision.update { it + 1 }
+        if (completed) _lastSyncedAt.update { it + (ref.teamId to epochMillis()) }
         onTeamsChanged()
     }
     private val spaceKeys = TeamSpaceKeys(spaces, keyStore, identityStore, inviteCodec, adoptingKeys, sealingKeys)
@@ -291,7 +296,7 @@ class TeamsCoordinator(
 
     /**
      * Monotonic counter bumped on every actual change to a team space's contents: a pull brought
-     * remote records ([syncSpace] with `pulled > 0`) or we shared/unshared a record
+     * remote records (even if a later page failed) or we shared/unshared a record
      * ([shareRecord]/[unshareRecord]). The shared-host UI sections read the team vault imperatively (not
      * via a records StateFlow), so without this signal a live-sync that pulled new records wouldn't
      * repaint the list: [_teams] doesn't change and the personal catalog (which the sections were tied
@@ -992,9 +997,9 @@ class TeamsCoordinator(
     }
 
     /** Sync one share space under the captured account, link and key epoch. */
-    suspend fun syncSpace(ref: TeamScopeRef) {
+    suspend fun syncSpace(ref: TeamScopeRef, manual: Boolean = false) {
         try {
-            spaceSync.sync(ref)
+            spaceSync.sync(ref, manual)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1003,7 +1008,24 @@ class TeamsCoordinator(
     }
 
     /** Sync every space of one team: the team itself plus each scope we hold a key for. */
-    suspend fun syncTeam(teamId: String) = spacesOf(teamId).forEach { syncSpace(it) }
+    suspend fun syncTeam(teamId: String) = syncTeamSpaces(teamId, manual = false)
+
+    /** Both Teams screens request a full pass even if the server still reports the old tip. */
+    suspend fun syncTeamNow(teamId: String) = syncTeamSpaces(teamId, manual = true)
+
+    private suspend fun syncTeamSpaces(teamId: String, manual: Boolean) {
+        val link = live() ?: return markError(TeamsFailure.NotConnected)
+        val current = spaceSync.guard(link.session, link.client)
+        if (manual) refresh()
+        val refs = withContext(syncDispatcher) {
+            current()
+            spacesOf(teamId)
+        }
+        for (ref in refs) {
+            current()
+            syncSpace(ref, manual)
+        }
+    }
 
     suspend fun syncAll() {
         _teams.value.filter { it.status == TeamMemberStatus.ACTIVE && it.hasKey }

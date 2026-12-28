@@ -297,7 +297,7 @@ private fun MobileTeamsBody(tc: TeamsCoordinator) {
                 onConfirm = { confirm = it },
                 onAccept = { scope.launch { tc.accept(selected.id); tick++ } },
                 onDecline = { scope.launch { tc.decline(selected.id); tick++ } },
-                onSync = { scope.launch { tc.refresh(); tc.syncTeam(selected.id); tick++ } },
+                onSync = { scope.launch { tc.syncTeamNow(selected.id); tick++ } },
                 onUnshare = { recordId ->
                     val ref = TeamScopeRef(selected.id, selected.scopes.firstOrNull { it.id == selectedScope }?.id ?: "")
                     scope.launch { tc.unshareRecord(ref, recordId); tick++ }

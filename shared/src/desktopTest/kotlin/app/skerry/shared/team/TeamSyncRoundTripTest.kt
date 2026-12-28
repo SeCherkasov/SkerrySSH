@@ -36,7 +36,9 @@ class TeamSyncRoundTripTest {
 
         override suspend fun pullTeam(session: SyncSession, ref: TeamScopeRef, since: Long): RecordPage {
             val page = records.values.filter { it.second > since && it.third == ref.scopeId }.sortedBy { it.second }
-            return RecordPage(page.map { it.first }, page.lastOrNull()?.second ?: since)
+            // Like TeamRecordRepository.delta, a complete page covers the team watermark, even
+            // if the last write was in another scope. This stub never truncates the page.
+            return RecordPage(page.map { it.first }, seq)
         }
 
         override suspend fun pushTeam(session: SyncSession, ref: TeamScopeRef, records: List<RemoteRecord>): RecordPage {

@@ -103,7 +103,7 @@ class TeamsCoordinatorRotationTest {
 
         override suspend fun pullTeam(session: SyncSession, ref: TeamScopeRef, since: Long): RecordPage {
             val page = store.values.filter { it.second > since }.sortedBy { it.second }
-            return RecordPage(page.map { it.first }, page.lastOrNull()?.second ?: since)
+            return RecordPage(page.map { it.first }, seq)
         }
 
         override suspend fun pushTeam(session: SyncSession, ref: TeamScopeRef, records: List<RemoteRecord>): RecordPage {

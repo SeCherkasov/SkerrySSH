@@ -10,11 +10,14 @@ import kotlinx.coroutines.flow.emptyFlow
  */
 internal open class FakeSyncClient(var serverRecords: List<RemoteRecord> = emptyList()) : SyncClient {
     val pushed = mutableListOf<RemoteRecord>()
-    override suspend fun pull(session: SyncSession, since: Long): RecordPage =
-        if (since < 1) RecordPage(serverRecords, 1) else RecordPage(emptyList(), 1)
+    private var lastPullCursor = 1L
+    override suspend fun pull(session: SyncSession, since: Long): RecordPage {
+        lastPullCursor = maxOf(1L, since)
+        return RecordPage(if (since < 1) serverRecords else emptyList(), lastPullCursor)
+    }
     override suspend fun push(session: SyncSession, records: List<RemoteRecord>): RecordPage {
         pushed += records
-        return RecordPage(emptyList(), 1)
+        return RecordPage(emptyList(), lastPullCursor)
     }
     override suspend fun register(accountId: String, authKey: ByteArray, wrappedDataKey: ByteArray, device: DeviceInfo): SyncSession = error("unused")
     override suspend fun login(accountId: String, authKey: ByteArray, device: DeviceInfo): SyncSession = error("unused")
