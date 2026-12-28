@@ -1,25 +1,14 @@
 package app.skerry.android
 
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import java.io.File
 
 /**
  * An on/off setting kept as "true"/"false" in its own file under the app's files dir. Anything but an
- * explicit "true"/"false" reads as [default] — a write torn by a kill leaves an empty file, and that is
- * not the user's choice; writes are best-effort, off the UI thread.
+ * explicit "true"/"false" reads as [default]. Legacy interrupted writes can leave an empty file.
  */
 internal class FlagFile(val name: String, val default: Boolean) {
     fun read(dir: File): Boolean =
         runCatching { File(dir, name).readText().trim().toBooleanStrictOrNull() }.getOrNull() ?: default
-}
-
-internal fun LifecycleOwner.writeFlag(dir: File, flag: FlagFile, enabled: Boolean) {
-    lifecycleScope.launch(Dispatchers.IO) {
-        runCatching { File(dir, flag.name).writeText(enabled.toString()) }
-    }
 }
 
 /**

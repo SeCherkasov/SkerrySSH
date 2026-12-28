@@ -116,14 +116,23 @@ internal object KeepAliveRuntime {
 
     // Same indirection for history: writing through a stale FileVault instance would rewrite the
     // vault file from a stale record cache (silent data loss). The vault-backed store is a thin
-    // stateless wrapper, cheap to derive per call; locked/absent vault degrades to no persistence.
+    // stateless wrapper, cheap to derive per call. History is optional while the Activity is being
+    // replaced, including the interval between retiring the old vault and publishing the new one.
     private val liveHistory = object : TerminalHistoryStore {
-        private fun store(): TerminalHistoryStore? = deps?.vault?.let { VaultTerminalHistoryStore(it) }
-        override fun load(key: String): List<String> = store()?.load(key).orEmpty()
-        override fun save(key: String, commands: List<String>, label: String?) {
-            store()?.save(key, commands, label)
+        override fun load(key: String): List<String> = withHistory(emptyList()) { it.load(key) }
+
+        override fun save(key: String, commands: List<String>, label: String?) =
+            withHistory(Unit) { it.save(key, commands, label) }
+
+        override fun all(): List<TerminalHistoryRecord> = withHistory(emptyList()) { it.all() }
+    }
+
+    private fun <T> withHistory(unavailable: T, use: (TerminalHistoryStore) -> T): T {
+        val vault = deps?.vault ?: return unavailable
+        // Check the owner and run the operation under the same lock as retirement.
+        return AndroidVaultHandoff.withCurrentOwner(vault, unavailable) {
+            use(VaultTerminalHistoryStore(vault))
         }
-        override fun all(): List<TerminalHistoryRecord> = store()?.all().orEmpty()
     }
 
     private fun build(): SessionsController {
