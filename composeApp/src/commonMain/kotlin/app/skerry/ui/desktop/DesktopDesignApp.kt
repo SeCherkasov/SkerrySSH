@@ -419,7 +419,12 @@ fun DesktopDesignApp(
                         jumpHosts = jumpHosts,
                     )
                 },
-                onReset = onVaultReset,
+                onReset = { resetScope ->
+                    // Tabs survive a lock, but their authenticated sessions and in-memory history
+                    // belong to the erased vault. Revoke them before best-effort external cleanup.
+                    liveSessions?.disconnectAll()
+                    onVaultReset(resetScope)
+                },
                 // onPairingComplete != null (sync is present) — the create screen offers "I have a code":
                 // the coordinator creates the vault under the chosen password itself and accepts the account key.
                 // Gate screens are full-window (no titlebar), so each is wrapped in
